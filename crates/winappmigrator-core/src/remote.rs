@@ -162,9 +162,9 @@ pub fn find_clients() -> Vec<Found> {
     broadcasts.push(Ipv4Addr::BROADCAST);
     broadcasts.sort();
     broadcasts.dedup();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos() as u64);
+    let Ok(nonce) = discovery::random_nonce() else {
+        return Vec::new();
+    };
     discovery::ask(&broadcasts, nonce, DISCOVERY_WAIT).unwrap_or_default()
 }
 

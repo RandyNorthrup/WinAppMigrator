@@ -123,10 +123,12 @@ pub fn pair_as_builder<S: Read + Write>(mut stream: S, code: &str) -> Result<Sec
     write_plain(&mut stream, HELLO)?;
     write_plain(&mut stream, &outbound)?;
     let inbound = read_plain(&mut stream).map_err(closed_means_wrong_code)?;
-    let key = state
+    let mut key = state
         .finish(&inbound)
         .map_err(|_| LinkError::Protocol("its pairing message was not one".to_owned()))?;
-    let mut channel = SecureChannel::new(stream, &key, Side::Builder, &outbound, &inbound);
+    let channel = SecureChannel::new(stream, &key, Side::Builder, &outbound, &inbound);
+    zeroize::Zeroize::zeroize(&mut key);
+    let mut channel = channel?;
     channel.send(BUILDER_CONFIRMS)?;
     match channel.receive() {
         Ok(confirmed) if confirmed == CLIENT_CONFIRMS => Ok(channel),
@@ -155,10 +157,12 @@ pub fn pair_as_client<S: Read + Write>(mut stream: S, code: &str) -> Result<Secu
         Drawn::from_windows()?,
     );
     write_plain(&mut stream, &outbound)?;
-    let key = state
+    let mut key = state
         .finish(&inbound)
         .map_err(|_| LinkError::Protocol("its pairing message was not one".to_owned()))?;
-    let mut channel = SecureChannel::new(stream, &key, Side::Client, &inbound, &outbound);
+    let channel = SecureChannel::new(stream, &key, Side::Client, &inbound, &outbound);
+    zeroize::Zeroize::zeroize(&mut key);
+    let mut channel = channel?;
     match channel.receive() {
         Ok(confirmed) if confirmed == BUILDER_CONFIRMS => {}
         Ok(_) => return Err(LinkError::Protocol("it did not confirm the key".to_owned())),
@@ -186,29 +190,38 @@ fn closed_means_wrong_code(error: LinkError) -> LinkError {
 impl<S: Read + Write> SecureChannel<S> {
     /// `from_builder` and `from_client` are the two SPAKE2 messages, which tie the keys to this
     /// pairing alone.
-    fn new(stream: S, key: &[u8], side: Side, from_builder: &[u8], from_client: &[u8]) -> Self {
+    fn new(
+        stream: S,
+        key: &[u8],
+        side: Side,
+        from_builder: &[u8],
+        from_client: &[u8],
+    ) -> Result<Self> {
         let mut transcript = Sha256::new();
         transcript.update(from_builder);
         transcript.update(from_client);
         let salt = transcript.finalize();
         let expand = Hkdf::<Sha256>::new(Some(&salt), key);
-        let derive = |info: &[u8]| {
-            let mut okm = [0_u8; 32];
-            // 32 bytes is far below what HKDF-SHA256 can give, so this cannot fail.
-            let _ = expand.expand(info, &mut okm);
-            ChaCha20Poly1305::new(Key::from_slice(&okm))
+        let derive = |info: &[u8]| -> Result<ChaCha20Poly1305> {
+            let mut okm = Key::default();
+            expand.expand(info, &mut okm).map_err(|_| {
+                LinkError::Protocol("a direction key could not be derived".to_owned())
+            })?;
+            let cipher = ChaCha20Poly1305::new(&okm);
+            zeroize::Zeroize::zeroize(okm.as_mut_slice());
+            Ok(cipher)
         };
         let (sealing, opening) = match side {
-            Side::Builder => (derive(TO_CLIENT_INFO), derive(TO_BUILDER_INFO)),
-            Side::Client => (derive(TO_BUILDER_INFO), derive(TO_CLIENT_INFO)),
+            Side::Builder => (derive(TO_CLIENT_INFO)?, derive(TO_BUILDER_INFO)?),
+            Side::Client => (derive(TO_BUILDER_INFO)?, derive(TO_CLIENT_INFO)?),
         };
-        Self {
+        Ok(Self {
             stream,
             sealing,
             opening,
             sent: 0,
             received: 0,
-        }
+        })
     }
 
     /// Seal and send one message.
@@ -219,7 +232,7 @@ impl<S: Read + Write> SecureChannel<S> {
         let nonce = nonce_of(self.sent)?;
         let sealed = self
             .sealing
-            .encrypt(Nonce::from_slice(&nonce), message)
+            .encrypt(&nonce, message)
             .map_err(|_| LinkError::Protocol("a message could not be sealed".to_owned()))?;
         self.sent += 1;
         let length = u32::try_from(sealed.len())
@@ -253,7 +266,7 @@ impl<S: Read + Write> SecureChannel<S> {
         let nonce = nonce_of(self.received)?;
         let opened = self
             .opening
-            .decrypt(Nonce::from_slice(&nonce), sealed.as_slice())
+            .decrypt(&nonce, sealed.as_slice())
             .map_err(|_| LinkError::Tampered)?;
         self.received += 1;
         Ok(opened)
@@ -267,15 +280,15 @@ impl<S: Read + Write> SecureChannel<S> {
 
 /// The nonce of the `count`th message one way: 4 zero bytes and the count. A key is only ever used
 /// for one direction of one pairing, so no nonce is used twice.
-fn nonce_of(count: u64) -> Result<[u8; 12]> {
+fn nonce_of(count: u64) -> Result<Nonce> {
     if count == u64::MAX {
         return Err(LinkError::Protocol(
             "the link has sent all it can".to_owned(),
         ));
     }
-    let mut nonce = [0_u8; 12];
-    nonce[4..].copy_from_slice(&count.to_le_bytes());
-    Ok(nonce)
+    let wide = (u128::from(count) << 32).to_le_bytes();
+    let bytes: [u8; 12] = std::array::from_fn(|index| wide[index]);
+    Ok(Nonce::from(bytes))
 }
 
 fn write_plain(stream: &mut impl Write, bytes: &[u8]) -> Result<()> {
@@ -381,10 +394,11 @@ mod tests {
             output: Vec::new(),
         };
         let key = [7_u8; 32];
-        (
-            SecureChannel::new(pipe(), &key, Side::Builder, b"a", b"b"),
-            SecureChannel::new(pipe(), &key, Side::Client, b"a", b"b"),
-        )
+        let builder = SecureChannel::new(pipe(), &key, Side::Builder, b"a", b"b")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let client = SecureChannel::new(pipe(), &key, Side::Client, b"a", b"b")
+            .unwrap_or_else(|error| panic!("{error}"));
+        (builder, client)
     }
 
     fn deliver(from: &mut SecureChannel<Pipe>, to: &mut SecureChannel<Pipe>) {
@@ -439,5 +453,22 @@ mod tests {
     fn only_the_digits_of_a_code_count() {
         assert_eq!(code_bytes("482 913"), "482913");
         assert_eq!(code_bytes("482-913\r\n"), "482913");
+    }
+
+    #[test]
+    fn nonce_layout_is_four_zero_bytes_then_little_endian_count() {
+        assert_eq!(
+            nonce_of(0).ok().as_deref(),
+            Some(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..])
+        );
+        assert_eq!(
+            nonce_of(1).ok().as_deref(),
+            Some(&[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0][..])
+        );
+        assert_eq!(
+            nonce_of(0x0102_0304_0506_0708).ok().as_deref(),
+            Some(&[0, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1][..])
+        );
+        assert!(matches!(nonce_of(u64::MAX), Err(LinkError::Protocol(_))));
     }
 }

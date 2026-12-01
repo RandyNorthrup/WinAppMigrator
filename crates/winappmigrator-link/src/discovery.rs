@@ -41,6 +41,15 @@ pub struct Found {
     pub announcement: Announcement,
 }
 
+/// Draw a random 64-bit query nonce from the OS.
+pub fn random_nonce() -> io::Result<u64> {
+    let mut bytes = [0_u8; 8];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        io::Error::other(format!("Windows gave no randomness for discovery: {error}"))
+    })?;
+    Ok(u64::from_le_bytes(bytes))
+}
+
 /// Ask who is there, on each broadcast address given, and wait `wait` for answers. A client is listed
 /// once, however many networks it answered on.
 pub fn ask(
@@ -164,10 +173,18 @@ mod tests {
                 let _ = listener.send_to(&reply, from);
             }
         });
-        let found =
-            ask(&[std::net::Ipv4Addr::LOCALHOST], 7, Duration::from_secs(2)).unwrap_or_default();
+        let Ok(nonce) = random_nonce() else {
+            panic!("OS randomness failed");
+        };
+        let found = ask(
+            &[std::net::Ipv4Addr::LOCALHOST],
+            nonce,
+            Duration::from_secs(2),
+        )
+        .unwrap_or_default();
         let _ = client.join();
         assert_eq!(found.len(), 1);
+        assert_eq!(found[0].announcement.nonce, nonce);
         assert_eq!(found[0].announcement.computer_name, "OLD-PC");
         assert_eq!(found[0].address.port(), crate::LINK_PORT);
     }
