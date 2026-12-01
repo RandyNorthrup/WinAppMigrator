@@ -2,6 +2,27 @@
 
 All notable project changes are tracked here.
 
+## 0.7.4 — 2026-11-30
+
+A security release. The link between the app and WinAppMigrator Client on the old PC is hardened, and a library the app
+uses to reach the internet is updated for a published flaw. Nothing changes in how the app looks or works, and a
+WinAppMigrator Client from 0.7.x still pairs with it.
+
+### Security
+
+- **Finding the old PC on the network asks with a random number from Windows** instead of one taken from the clock.
+  Each answer has to repeat that number, so an answer sent ahead of time, or left over from an earlier search, cannot
+  match. A PC in the list is still only trusted once the six-digit pairing code matches, as before.
+- **The keys that protect a link are wiped from memory once they are used.** The secret both sides agree on when they
+  pair, and the two keys made from it, no longer stay behind in memory after the link is set up. A key that could not
+  be made now stops the pairing with a plain message instead of being ignored.
+- **`url` 2.5.9** fixes [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html), a crash on a
+  deeply nested `blob:` address. The app does not call the affected function, but no longer carries it.
+- [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html), in `curve25519-dalek` 4.1.3 under the
+  pairing code, is recorded as not affecting WinAppMigrator in `deny.toml` and `.cargo/audit.toml`: the flawed AVX-512
+  code is only built by a nightly Rust compiler for 64-bit Windows, and the app is built with a stable one and the client
+  for 32-bit Windows. It comes out once `spake2` moves to `curve25519-dalek` 5.1.
+
 ## 0.7.3 — 2026-11-19
 
 Three more reports from Italy: VeraCrypt would not start after it was moved, the output folder had to be chosen again
