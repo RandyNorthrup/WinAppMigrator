@@ -7,7 +7,13 @@ targets = ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc"]
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # curve25519-dalek 4.1.3 (via spake2 0.4.0, the latest stable release) only enables the
+    # affected AVX-512 backend when compiled with a nightly toolchain on x86_64. This project
+    # compiles x86_64 with pinned stable 1.99.1 (rust-toolchain.toml) and builds the client for
+    # 32-bit i686 (serial backend). Remove once a stable spake2 supports curve25519-dalek >=5.1.0.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only on x86_64 in curve25519-dalek 4.1.3; WinAppMigrator builds x86_64 on pinned stable 1.99.1 and the client on 32-bit i686" },
+]
 
 [licenses]
 version = 2
