@@ -18,6 +18,7 @@
   <img alt="Windows 7, 10 and 11: the app runs on 10 and 11, and moves apps from 7 and later" src="https://img.shields.io/badge/Windows-7%20%7C%2010%20%7C%2011-0078D4?style=flat-square">
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e?style=flat-square">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/RandyNorthrup/WinAppMigrator?style=flat-square"></a>
+  <a href="https://www.bestpractices.dev/projects/17432"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17432/badge"></a>
 </p>
 
 <p align="center">
