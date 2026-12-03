@@ -4455,7 +4455,7 @@ DEALINGS IN THE SOFTWARE.
 - **itoa 1.0.18** — <https://github.com/dtolnay/itoa>
 - **lazy_static 1.5.1** — <https://github.com/rust-lang-nursery/lazy-static.rs>
 - **once_cell 1.21.4** — <https://github.com/matklad/once_cell>
-- **pin-project-lite 0.2.17** — <https://github.com/taiki-e/pin-project-lite>
+- **pin-project-lite 0.2.19** — <https://github.com/taiki-e/pin-project-lite>
 - **proc-macro2 1.0.107** — <https://github.com/dtolnay/proc-macro2>
 - **quote 1.0.47** — <https://github.com/dtolnay/quote>
 - **rustc-hash 1.1.0** — <https://github.com/rust-lang-nursery/rustc-hash>

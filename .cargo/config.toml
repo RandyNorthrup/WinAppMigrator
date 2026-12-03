@@ -7,5 +7,7 @@ typecheck = "check --workspace --all-targets --all-features"
 # Link the C runtime statically. The installer has to start on a clean PC to install
 # the runtimes the app needs, so it cannot depend on one of them itself. Without
 # this it also imports VCRUNTIME140.dll, which could be planted beside it.
+# /BREPRO strips build timestamps from the PE header so repeated release builds
+# produce bit-for-bit identical binaries.
 [target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/BREPRO"]

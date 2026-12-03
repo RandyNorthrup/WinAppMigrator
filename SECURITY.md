@@ -6,6 +6,16 @@ Please report privately through
 [GitHub's security advisories](https://github.com/RandyNorthrup/WinAppMigrator/security/advisories/new)
 rather than in a public issue. Include the version and the steps to reproduce it.
 
+### Vulnerability response process
+
+1. **Acknowledgement:** Reports are acknowledged privately within 72 hours (and always within 14 days).
+2. **Triage and investigation:** The maintainer reproduces the issue, assesses severity and affected components, and confirms whether a mitigation or code fix is needed.
+3. **Fix and verification:** Fixes are developed with automated regression tests in a private GitHub Security Advisory fork/branch and verified against the full CI suite.
+4. **Release and disclosure:** A signed patch release is published along with a GitHub Security Advisory (requesting a CVE when warranted) and a summary in [CHANGELOG.md](CHANGELOG.md).
+5. **Credit:** Reporters are credited by name or handle in the advisory and release notes for every resolved vulnerability unless they ask to remain anonymous.
+
+For the full threat model, trust boundaries, secure design principles, and CWE mitigations, see [docs/ASSURANCE.md](docs/ASSURANCE.md).
+
 ## Which versions get fixes
 
 Only the latest release. There is no support for older ones, and a fix is not backported.

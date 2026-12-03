@@ -1,6 +1,26 @@
 # Contributing
 
-Issues and pull requests are welcome. For anything large, please open an issue first.
+Issues and pull requests are welcome on
+[GitHub](https://github.com/RandyNorthrup/WinAppMigrator/issues). For anything large,
+please open an issue first to discuss the change before opening a pull request against `main`.
+Participation is governed by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and
+[GOVERNANCE.md](GOVERNANCE.md).
+
+## Coding standards and testing policy
+
+- **Coding style:** Rust code follows the official [Rust Style Guide](https://doc.rust-lang.org/style-guide/)
+  and is automatically enforced by `cargo fmt --check` and
+  `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` in CI,
+  together with the workspace lints in `Cargo.toml` (`unsafe_code`, `unused_must_use`,
+  `unwrap_used`, `expect_used`, `dbg_macro`, `todo`, `unimplemented` all denied).
+- **Mandatory tests for new features and fixes:** Every major new feature **must** include
+  automated tests exercising the new functionality, and bug fixes **must** include regression
+  tests verifying the fix before merge.
+- **Coverage measurement:** Statement/line coverage can be measured locally with Rust's
+  `llvm-tools` (`rustup component add llvm-tools`) using `RUSTFLAGS="-C instrument-coverage"`
+  and `llvm-profdata` / `llvm-cov`.
+- **Repeatable builds:** `.cargo/config.toml` and `scripts/build-client.ps1` pass `/BREPRO`
+  to the MSVC linker so repeated release builds produce bit-for-bit identical binaries.
 
 ## The rules that shape this project
 

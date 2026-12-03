@@ -525,15 +525,21 @@ authority, and win if the two ever disagree.
 
 | Document | What it covers |
 | --- | --- |
+| [Architecture](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/ARCHITECTURE.md) | Workspace crates, privilege boundaries, and end-to-end data flows |
 | [Discovery](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/discovery.md) | How an app's footprint is found, from a connected drive, an image, or another PC over the network |
 | [Interface](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/gui.md) | How the screens are built, and the design conventions |
 | [Signing](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/signing.md) | What is signed, what must never be, and how |
 | [Translating](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/TRANSLATING.md) | How the 24 languages are kept, and how to correct one |
 | [Accessibility](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/ACCESSIBILITY.md) | The conformance report: WCAG 2.2 and EN 301 549, criterion by criterion |
-| [Plan](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/PLAN.md) | Scope, and open issues in priority order |
-| [Security](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/SECURITY.md) | The trust model, and how to report a vulnerability |
-| [Contributing](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/CONTRIBUTING.md) | The project's rules and checks |
+| [Plan & Roadmap](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/PLAN.md) | Scope, 12-month roadmap, and open issues in priority order |
+| [Security](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/SECURITY.md) | The trust model, response process, and how to report a vulnerability |
+| [Assurance Case](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/ASSURANCE.md) | Threat model, trust boundaries, secure design principles, and CWE mitigations |
+| [Contributing](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/CONTRIBUTING.md) | Contribution process, coding standards, testing policy, and checks |
+| [Governance](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/GOVERNANCE.md) | Decision-making model, roles, and access continuity |
+| [Code of Conduct](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/CODE_OF_CONDUCT.md) | Community standards and enforcement |
 | [Changelog](CHANGELOG.md) | What changed in each release |
+
+Report bugs or request features in [GitHub Issues](https://github.com/RandyNorthrup/WinAppMigrator/issues); see [CONTRIBUTING.md](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/CONTRIBUTING.md) to submit a pull request, and [SECURITY.md](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/SECURITY.md) for private security reports.
 
 ## License and Support
 

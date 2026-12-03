@@ -153,12 +153,23 @@ From the audit of 2026-11-01. Items are removed from this list as they are fixed
 An install location outside a protected folder also stays writable by other programs on the PC after an install, which a person can
 avoid and code cannot: see [Known gaps](../SECURITY.md#known-gaps).
 
+## Roadmap (next 12 months)
+
+What WinAppMigrator intends to work on over the next year:
+
+- **Close remaining path-race security gaps:** Replace path-based directory pinning and self-opening with handle-based operations without relaxing the workspace `unsafe_code` ban (see open issue #2 above).
+- **Keep dependencies and cryptographic primitives current:** Track `spake2` moving to `curve25519-dalek >= 5.1.0` so the `RUSTSEC-2026-0620` audit ignore can be removed, and continue fixing new advisories promptly.
+- **Broaden real-world Windows app and driver compatibility:** Fix discovery, driver, registry, and uninstall edge cases surfaced by user bug reports and expand the real-app CI matrix as needed.
+- **Maintain WinGet distribution, translations, and accessibility:** Keep the WinGet manifest (`RandyNorthrup.WinAppMigrator`), 24-language catalogs, and WCAG 2.2 AA accessibility conformance current with each release.
+
 ## Not in scope for this release line
 
 - One installer that holds several apps, to set up a reinstalled PC in one go
   ([#9](https://github.com/RandyNorthrup/WinAppMigrator/issues/9)). Asked for on 2026-11-19 and kept open for later.
 - MSI/MSIX/setup installer output (the self-extracting `.exe` is the product).
 - A TUI.
+- Decrypting license stores, bypassing activation, or emulating hardware dongles.
+- Backporting fixes to older release lines (only the latest release is supported).
 
 ## Code signing
 
