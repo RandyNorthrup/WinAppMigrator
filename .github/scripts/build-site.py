@@ -44,8 +44,8 @@ MERMAID_SRI = "sha384-8xUhuLNMjW/cI2Dacg3DR4WliYznvIg0LVG1stctThKD/YVrJFI9TNCFxf
 # The only other places a page may load anything from, as its Content-Security-Policy says. The wiki's screenshots come
 # from the repository, and from jsDelivr only that one file of Mermaid's, since jsDelivr serves whatever anyone publishes.
 # The pages' CSP also allows Cloudflare Web Analytics: Cloudflare adds its beacon script
-# (https://static.cloudflareinsights.com) at the edge and the beacon reports to https://cloudflareinsights.com. Neither is
-# in the source, so it isn't listed here.
+# (https://static.cloudflareinsights.com) at the edge, and the beacon reports to this site's own /cdn-cgi/rum (hence
+# connect-src 'self') or to https://cloudflareinsights.com. Neither is in the source, so it isn't listed here.
 ALLOWED_SOURCES = ("https://raw.githubusercontent.com/", MERMAID_URL)
 
 # A search result shows about this many characters of a description.
