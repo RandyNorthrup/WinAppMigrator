@@ -1054,9 +1054,11 @@ fn a_heading_keeps_the_focus_while_a_note_above_it_comes_and_goes() {
     let heading = harness.get_by_label_contains("Program Files,");
     heading.focus();
     harness.run_steps(1);
-    // A choice made elsewhere starts the worker, whose note appears above the list until it is done.
+    // Mark the note stale before starting the worker so two rendered frames are guaranteed to draw
+    // the hint above the list, even if the background worker would finish before the next frame.
     let samples = folder_id(&format!(r"{INSTALL}\samples"));
-    harness.state_mut().set_included(&samples, false);
+    harness.state_mut().choices.set_included(&samples, false);
+    harness.state_mut().choices_version += 1;
     harness.run_steps(2);
     assert!(!harness.state().also_is_current());
     assert!(
@@ -1065,6 +1067,8 @@ fn a_heading_keeps_the_focus_while_a_note_above_it_comes_and_goes() {
             .accesskit_node()
             .is_focused()
     );
+    // Now start the worker so the note goes away again, and confirm the heading keeps focus.
+    harness.state_mut().set_included(&samples, false);
     wait_until(&mut harness, "what goes with it is known", |app| {
         app.also_is_current()
     });
