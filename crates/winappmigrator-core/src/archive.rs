@@ -774,11 +774,22 @@ impl EmbeddedPackage {
         sfx_executable: &Path,
         is_cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<Self>> {
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(sfx_executable)
             .map_err(|error| WinAppMigratorError::io(sfx_executable, error))?;
+        Self::open_from_file(file, sfx_executable, is_cancelled)
+    }
+
+    /// Check and hold an installer's package using an already-opened, read-locked handle to the
+    /// executable. The caller should have opened `file` with `FILE_SHARE_READ` only so nothing can
+    /// modify, rename, or replace it while the returned [`EmbeddedPackage`] exists.
+    pub fn open_from_file(
+        mut file: File,
+        sfx_executable: &Path,
+        is_cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
         let Some(location) = locate_embedded_archive(&mut file)
             .map_err(|error| WinAppMigratorError::io(sfx_executable, error))??
         else {
@@ -934,7 +945,12 @@ impl EmbeddedPackage {
 pub fn has_embedded_self_archive(sfx_executable: &Path) -> Result<bool> {
     let mut file = File::open(sfx_executable)
         .map_err(|error| WinAppMigratorError::io(sfx_executable, error))?;
-    let location = locate_embedded_archive(&mut file)
+    has_embedded_self_archive_in_file(&mut file, sfx_executable)
+}
+
+/// [`has_embedded_self_archive`] on an already-opened handle, avoiding a second path-based open.
+pub fn has_embedded_self_archive_in_file(file: &mut File, sfx_executable: &Path) -> Result<bool> {
+    let location = locate_embedded_archive(file)
         .map_err(|error| WinAppMigratorError::io(sfx_executable, error))??;
     Ok(location.is_some())
 }

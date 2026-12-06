@@ -178,7 +178,12 @@ enum SignatureState {
 
 /// What the check behind the window found.
 enum Loaded {
-    Ready(Arc<EmbeddedPackage>, Arc<PackageManifest>, ChangesByChoice),
+    Ready(
+        PathBuf,
+        Arc<EmbeddedPackage>,
+        Arc<PackageManifest>,
+        ChangesByChoice,
+    ),
     NoPackage,
     Failed(String),
     Signature(SignatureState),
@@ -205,6 +210,8 @@ struct InstallerApp {
     opening: Opening,
     theme: Theme,
     screen: Screen,
+    /// Verified live path of the running executable, matched to `package` at startup.
+    executable: Option<PathBuf>,
     /// The package, checked and held open. Every read goes through this.
     package: Option<Arc<EmbeddedPackage>>,
     load_receiver: Option<Receiver<Loaded>>,
@@ -258,6 +265,7 @@ impl InstallerApp {
             opening: Opening::new(WINDOW_SIZES),
             theme: Theme::new(ThemeMode::Dark),
             screen: Screen::Checking,
+            executable: None,
             package: None,
             load_receiver: None,
             title: String::new(),
@@ -302,12 +310,22 @@ impl InstallerApp {
         self.load_receiver = Some(receiver);
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let exe = std::env::current_exe();
-            let loaded = match exe.as_deref() {
-                Ok(exe) => load_package(exe),
-                Err(error) => {
-                    Loaded::Failed(t!("installer-locate-failed", error = error.to_string()))
+            let opened =
+                winappmigrator_ui::hardening::open_running_executable().and_then(|(file, exe)| {
+                    // Keep our own `FILE_SHARE_READ` handle across `installer_signature` so
+                    // the image stays locked even if the load fails or the window closes.
+                    let signature_lock = file.try_clone()?;
+                    Ok((file, signature_lock, exe))
+                });
+            let (loaded, verified) = match opened {
+                Ok((file, signature_lock, exe)) => {
+                    let loaded = load_package_from_file(file, &exe);
+                    (loaded, Some((exe, signature_lock)))
                 }
+                Err(error) => (
+                    Loaded::Failed(t!("installer-locate-failed", error = error.to_string())),
+                    None,
+                ),
             };
             let _ = sender.send(loaded);
             ctx.request_repaint();
@@ -317,8 +335,8 @@ impl InstallerApp {
             }
             // Checking a signature can take as long as hashing the file, and the window has
             // what it needs without waiting for it.
-            if let Ok(exe) = exe.as_deref() {
-                let _ = sender.send(Loaded::Signature(installer_signature(exe)));
+            if let Some((exe, _signature_lock)) = verified {
+                let _ = sender.send(Loaded::Signature(installer_signature(&exe)));
                 ctx.request_repaint();
             }
         });
@@ -342,8 +360,9 @@ impl InstallerApp {
 
     fn finish_load(&mut self, loaded: Loaded, ctx: &egui::Context) {
         match loaded {
-            Loaded::Ready(package, manifest, changes_by_choice) => {
+            Loaded::Ready(executable, package, manifest, changes_by_choice) => {
                 self.unpacked_bytes = package.unpacked_bytes().unwrap_or(0);
+                self.executable = Some(executable);
                 self.package = Some(package);
                 self.apply_manifest(&manifest);
                 self.listed_for = location_a_list_is_for(&manifest).display().to_string();
@@ -594,13 +613,10 @@ impl InstallerApp {
         if self.phase == Phase::Running || !self.target_is_valid() {
             return;
         }
-        let exe = match std::env::current_exe() {
-            Ok(exe) => exe,
-            Err(error) => {
-                self.error = Some(t!("installer-locate-failed", error = error.to_string()));
-                self.phase = Phase::Done;
-                return;
-            }
+        let Some(exe) = self.executable.clone() else {
+            self.error = Some(t!("installer-carries-no-package"));
+            self.phase = Phase::Done;
+            return;
         };
         let Some(package) = self.package.clone() else {
             self.error = Some(t!("installer-carries-no-package"));
@@ -766,11 +782,23 @@ struct RestoreChoices {
     agreed_to: Option<SystemChanges>,
 }
 
-/// Hash-check the installer's package, read its manifest, and work out what it would do.
-/// The package stays held open from here on, so what Install unpacks later is what this
-/// checked. A package naming an unsafe path for a file offers nothing to install.
+/// Hash-check the installer's package from an already-locked handle, read its manifest, and work
+/// out what it would do. The package stays held open from here on, so what Install unpacks later
+/// is what this checked. A package naming an unsafe path for a file offers nothing to install.
+fn load_package_from_file(file: std::fs::File, exe: &Path) -> Loaded {
+    finish_loading_package(EmbeddedPackage::open_from_file(file, exe, &|| false), exe)
+}
+
+#[cfg(test)]
 fn load_package(exe: &Path) -> Loaded {
-    let package = match EmbeddedPackage::open(exe) {
+    finish_loading_package(EmbeddedPackage::open(exe), exe)
+}
+
+fn finish_loading_package(
+    opened: winappmigrator_core::Result<Option<EmbeddedPackage>>,
+    exe: &Path,
+) -> Loaded {
+    let package = match opened {
         Ok(Some(package)) => package,
         Ok(None) => return Loaded::NoPackage,
         Err(error) => {
@@ -784,7 +812,12 @@ fn load_package(exe: &Path) -> Loaded {
         }
     };
     match changes_for_every_choice(&manifest, &location_a_list_is_for(&manifest)) {
-        Ok(changes) => Loaded::Ready(Arc::new(package), Arc::new(manifest), changes),
+        Ok(changes) => Loaded::Ready(
+            exe.to_path_buf(),
+            Arc::new(package),
+            Arc::new(manifest),
+            changes,
+        ),
         Err(error) => Loaded::Failed(t!(
             "installer-cannot-be-used-here",
             error = error.to_string()

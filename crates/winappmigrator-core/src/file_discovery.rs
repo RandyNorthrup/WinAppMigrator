@@ -21,7 +21,7 @@ use crate::path_utils::{
     path_is_strictly_inside, path_is_within, program_data_dir, public_profile_dir,
     resolved_location, signed_in_user, strip_prefix_ignore_case, walk_asking, windows_build,
 };
-use crate::privilege::{hold_folder, hold_real_folder, pin_held_folder};
+use crate::privilege::{hold_folder, hold_real_child_folder, hold_real_folder, pin_held_folder};
 use crate::product_match::{MatchScope, ProductNames};
 use crate::system_context::{SystemContext, UserHive, VolumeMap};
 
@@ -471,10 +471,21 @@ pub(crate) fn hold_path_below_root(root: &Path, candidate: &Path) -> Result<Vec<
         .ok_or_else(|| escapes_root(candidate))?;
     let mut holds = Vec::new();
     let mut current = root.to_path_buf();
-    if let Some(folders) = relative.parent() {
+    if let Some(folders) = relative.parent()
+        && folders.components().next().is_some()
+    {
+        let root_hold = match hold_root(root) {
+            Ok(hold) => hold,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                ensure_within_root(root, candidate)?;
+                return Ok(holds);
+            }
+            Err(_) => return Err(through_a_link(root)),
+        };
         for component in folders.components() {
             current.push(component);
-            match hold_real_folder(&current) {
+            let parent_hold = holds.last().unwrap_or(&root_hold);
+            match hold_real_child_folder(parent_hold, component.as_os_str(), &current) {
                 Ok(hold) => holds.push(hold),
                 // Nothing below a missing folder can exist.
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
@@ -557,9 +568,13 @@ fn refusal_or_io(path: &Path, error: std::io::Error) -> WinAppMigratorError {
     }
 }
 
-/// Make a missing folder on the way down, and hold it. Once held, it is what keeps its parent
-/// from being emptied, so until then, that is the pin's job.
-fn make_and_hold_folder(folder: &Path, parent_hold: &fs::File) -> Result<fs::File> {
+/// Make a missing folder on the way down, and hold it relative to `parent_hold`. Once held, it is
+/// what keeps its parent from being emptied, so until then, that is the pin's job.
+fn make_and_hold_folder(
+    folder: &Path,
+    name: &std::ffi::OsStr,
+    parent_hold: &fs::File,
+) -> Result<fs::File> {
     let parent = folder.parent().ok_or_else(|| {
         WinAppMigratorError::InvalidInput(t!(
             "core-discovery-no-parent-folder",
@@ -572,7 +587,8 @@ fn make_and_hold_folder(folder: &Path, parent_hold: &fs::File) -> Result<fs::Fil
     {
         return Err(WinAppMigratorError::io(folder, error));
     }
-    let hold = hold_real_folder(folder).map_err(|error| refusal_or_io(folder, error))?;
+    let hold = hold_real_child_folder(parent_hold, name, folder)
+        .map_err(|error| refusal_or_io(folder, error))?;
     drop(pin);
     Ok(hold)
 }
@@ -602,9 +618,9 @@ pub(crate) fn pin_path_below_root(root: &Path, candidate: &Path) -> Result<Pinne
     if let Some(folders) = relative.parent() {
         for component in folders.components() {
             current.push(component);
-            let held = match hold_real_folder(&current) {
+            let held = match hold_real_child_folder(&last_hold, component.as_os_str(), &current) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    make_and_hold_folder(&current, &last_hold)?
+                    make_and_hold_folder(&current, component.as_os_str(), &last_hold)?
                 }
                 Err(_) => {
                     return Err(through_a_link(&current));

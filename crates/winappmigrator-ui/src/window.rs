@@ -5,8 +5,12 @@
 //! shown once its first frame is painted. So the first frame finds out, and what that changes is done
 //! before anything else can be drawn.
 
-use std::fs::{self, File, OpenOptions};
+use std::collections::hash_map::RandomState;
+use std::fs::{self, OpenOptions};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -106,16 +110,24 @@ fn setting_in(path: &Path) -> Option<String> {
     setting_of_at_most(path, MOST_SETTING_BYTES)
 }
 
+/// Opens the named entry itself instead of following a reparse point / symlink.
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
 fn setting_of_at_most(path: &Path, most: u64) -> Option<String> {
     if !fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut text = String::new();
-    File::open(path)
-        .ok()?
-        .take(most + 1)
-        .read_to_string(&mut text)
-        .ok()?;
+    file.take(most + 1).read_to_string(&mut text).ok()?;
     if text.len() as u64 > most {
         return None;
     }
@@ -160,8 +172,9 @@ fn write_setting(path: &Path, text: &str) {
     let Some(file_name) = path.file_name() else {
         return;
     };
+    let random = RandomState::new().build_hasher().finish();
     let name = format!(
-        "{}.{}.{attempt}",
+        "{}.{}.{attempt}.{random:016x}",
         file_name.to_string_lossy(),
         std::process::id()
     );
@@ -174,8 +187,14 @@ fn put_mode_in_place(path: &Path, mode: ThemeMode, beside: &Path) {
 }
 
 fn put_in_place(path: &Path, text: &str, beside: &Path) {
-    // Not over anything already there, which is not to be written through either.
-    let Ok(mut file) = OpenOptions::new().write(true).create_new(true).open(beside) else {
+    // Not over anything already there, and never through a reparse point / symlink.
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    options
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let Ok(mut file) = options.open(beside) else {
         return;
     };
     let written = file.write_all(text.as_bytes());

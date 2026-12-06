@@ -51,6 +51,7 @@ pub use app_inventory::{apps_listed_as_installed_in, list_installed_apps_from};
 pub use archive::{
     DATA_FILE_EXTENSION, EmbeddedPackage, create_installer_with_data_file,
     create_self_extracting_archive, data_file_beside, has_embedded_self_archive,
+    has_embedded_self_archive_in_file,
 };
 pub use errors::{Result, WinAppMigratorError, panic_text};
 pub use footprint::{

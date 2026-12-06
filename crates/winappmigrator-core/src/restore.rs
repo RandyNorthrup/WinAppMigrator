@@ -9,7 +9,6 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use filetime::{FileTime, set_file_times};
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use winappmigrator_i18n::t;
@@ -4278,14 +4277,20 @@ fn write_partial_copy_of(
             .sync_all()
             .map_err(|error| WinAppMigratorError::io(partial, error))?;
     }
-    drop(output);
     let metadata = input
         .metadata()
         .map_err(|error| WinAppMigratorError::io(source, error))?;
-    let accessed = FileTime::from_last_access_time(&metadata);
-    let modified = FileTime::from_last_modification_time(&metadata);
-    set_file_times(partial, accessed, modified)
+    let mut times = fs::FileTimes::new();
+    if let Ok(accessed) = metadata.accessed() {
+        times = times.set_accessed(accessed);
+    }
+    if let Ok(modified) = metadata.modified() {
+        times = times.set_modified(modified);
+    }
+    output
+        .set_times(times)
         .map_err(|error| WinAppMigratorError::io(partial, error))?;
+    drop(output);
     fs::set_permissions(partial, metadata.permissions())
         .map_err(|error| WinAppMigratorError::io(partial, error))?;
     Ok(())

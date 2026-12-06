@@ -3,10 +3,12 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
+use cap_std::fs::OpenOptionsExt as CapOpenOptionsExt;
 use tempfile::TempDir;
 use winappmigrator_i18n::t;
 
@@ -117,6 +119,7 @@ const USERS_MAY_START_GRANT: &str = "*S-1-5-32-545:(RX)";
 const PIN_FILE_PREFIX: &str = ".wam-pin-";
 const PIN_FILE_RANDOM_DIGITS: usize = 16;
 const FILE_ATTRIBUTE_HIDDEN: u32 = 0x0000_0002;
+const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const DELETE: u32 = 0x0001_0000;
 const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
@@ -228,10 +231,103 @@ pub fn hold_real_folder(folder: &Path) -> io::Result<File> {
     if hold.metadata()?.is_dir() {
         return Ok(hold);
     }
-    Err(io::Error::other(t!(
+    Err(not_a_folder(folder))
+}
+
+/// Like [`hold_real_folder`], but opens a single child component directly relative to an already-held
+/// parent directory handle via `NtCreateFile(RootDirectory = parent_hold)` so ancestor names above
+/// `parent_hold` are never re-resolved. Confirms the child is a real directory (not a reparse point)
+/// and that its kernel final path sits directly inside `parent_hold`'s final path, catching the case
+/// where `parent_hold` itself became a junction right before the open.
+pub(crate) fn hold_real_child_folder(
+    parent_hold: &File,
+    name: &OsStr,
+    display_path: &Path,
+) -> io::Result<File> {
+    if !is_single_normal_component(name) || !parent_hold.metadata()?.is_dir() {
+        return Err(not_a_folder(display_path));
+    }
+    let dir = cap_std::fs::Dir::from_std_file(parent_hold.try_clone()?);
+    let mut options = cap_std::fs::OpenOptions::new();
+    options
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let child = dir.open_with(name, &options)?.into_std();
+    let is_real_child = child.metadata()?.is_dir()
+        && parent_hold.metadata()?.is_dir()
+        && is_direct_child_handle(parent_hold, &child, name)?;
+    if is_real_child {
+        return Ok(child);
+    }
+    Err(not_a_folder(display_path))
+}
+
+fn not_a_folder(path: &Path) -> io::Error {
+    io::Error::other(t!(
         "core-privilege-not-a-folder",
-        path = folder.display().to_string()
-    )))
+        path = path.display().to_string()
+    ))
+}
+
+fn is_single_normal_component(name: &OsStr) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
+/// Whether `child`'s kernel final path (`GetFinalPathNameByHandleW`) is literally `parent_hold`
+/// joined with `expected_name`. Both handles must deny delete/rename sharing so neither path can
+/// move during the comparison. Because the paths come from the open kernel `FILE_OBJECT`s rather
+/// than re-walking names, toggling a junction on `parent_hold` before and after cannot fool this.
+fn is_direct_child_handle(
+    parent_hold: &File,
+    child: &File,
+    expected_name: &OsStr,
+) -> io::Result<bool> {
+    let parent_path = winx::file::get_file_path(parent_hold)?;
+    let child_path = winx::file::get_file_path(child)?;
+    let (Some(child_parent), Some(child_name)) = (child_path.parent(), child_path.file_name())
+    else {
+        return Ok(false);
+    };
+    Ok(
+        os_path_eq_ignore_case(child_parent.as_os_str(), parent_path.as_os_str())
+            && os_eq_ignore_case(child_name, expected_name),
+    )
+}
+
+fn os_path_eq_ignore_case(left: &OsStr, right: &OsStr) -> bool {
+    let trim = |value: &OsStr| {
+        let mut units: Vec<u16> = value.encode_wide().collect();
+        while units.len() > 1 && units.last() == Some(&(b'\\' as u16)) {
+            units.pop();
+        }
+        units
+    };
+    utf16_eq_ignore_case(&trim(left), &trim(right))
+}
+
+fn os_eq_ignore_case(left: &OsStr, right: &OsStr) -> bool {
+    let a: Vec<u16> = left.encode_wide().collect();
+    let b: Vec<u16> = right.encode_wide().collect();
+    utf16_eq_ignore_case(&a, &b)
+}
+
+fn utf16_eq_ignore_case(left: &[u16], right: &[u16]) -> bool {
+    #[derive(PartialEq, Eq)]
+    enum Unit {
+        Char(char),
+        Surrogate(u16),
+    }
+
+    fn units(slice: &[u16]) -> impl Iterator<Item = Unit> + '_ {
+        char::decode_utf16(slice.iter().copied()).flat_map(|decoded| match decoded {
+            Ok(ch) => ch.to_lowercase().map(Unit::Char).collect::<Vec<_>>(),
+            Err(err) => vec![Unit::Surrogate(err.unpaired_surrogate())],
+        })
+    }
+
+    units(left).eq(units(right))
 }
 
 /// A folder elevated code keeps things in from one run to the next. It is used only if it
@@ -417,41 +513,55 @@ pub fn confirm_protected_folder(folder: &Path) -> io::Result<()> {
 }
 
 /// Keep a held folder from being turned into a link for as long as the result is alive.
-/// Turning a folder into a link needs it to be empty, and a file held open in it cannot be
-/// moved out. While a folder is held, it cannot be renamed, and so with both, anything done
-/// by a path through it stays there, even if whoever can write to it can make that wait.
+/// Turning a folder into a link needs it to be empty, and a file held open in it with `share_mode(0)`
+/// cannot be moved out or deleted. While a folder is held without delete sharing, it cannot be
+/// renamed either, so with both, anything done by a path through it stays there even if whoever can
+/// write to it can make that wait.
 ///
-/// This is by a path too, so the folder may have been turned into a link just before this,
-/// putting the file somewhere else. So it has to be seen where it was meant to be, with the
-/// folder still real on both sides of looking. Its name cannot be guessed, so that what is seen
-/// there is not something put there ahead of time, though whoever has the file land in their own
-/// folder can read the name and race to copy it. None of these steps can be made to wait: a
-/// test of that is described in `SECURITY.md`. The file goes when closed, however this process
-/// ends, unless the power does first, and is hidden so it does not flicker on a Desktop.
+/// The pin file is created directly relative to `hold` (`NtCreateFile` with `RootDirectory = hold`,
+/// via `cap-std`), so ancestor folders above `hold` are never re-resolved by name. To also defeat a
+/// race where `hold` itself was turned into a junction right before creation (causing NTFS to follow
+/// its reparse tag), we verify `hold` is a real directory before and after, check that the open pin's
+/// kernel final path (`GetFinalPathNameByHandleW`) lies directly inside `hold`'s final path, and
+/// confirm `number_of_links() == 1` (`GetFileInformationByHandle`). Neither `hold` nor `pin` allows
+/// delete/rename sharing, so toggling `hold` into a junction and back or copying/hard-linking the
+/// random name cannot fool the check. The file goes when closed, however this process ends, unless
+/// the power does first, and is hidden so it does not flicker on a Desktop.
 pub(crate) fn pin_held_folder(folder: &Path, hold: &File) -> io::Result<File> {
+    let became_a_link = || {
+        io::Error::other(t!(
+            "core-privilege-became-a-link-in-use",
+            path = folder.display().to_string()
+        ))
+    };
+    if !hold.metadata()?.is_dir() {
+        return Err(became_a_link());
+    }
     let random = RandomState::new().build_hasher().finish();
-    let path = folder.join(format!(
+    let pin_name = format!(
         "{PIN_FILE_PREFIX}{random:0width$x}",
         width = PIN_FILE_RANDOM_DIGITS
-    ));
-    let pin = OpenOptions::new()
+    );
+    let dir = cap_std::fs::Dir::from_std_file(hold.try_clone()?);
+    let mut options = cap_std::fs::OpenOptions::new();
+    options
         .write(true)
         .create_new(true)
-        .access_mode(GENERIC_WRITE | DELETE)
+        .access_mode(GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES)
         .share_mode(0)
         .attributes(FILE_ATTRIBUTE_HIDDEN)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-        .open(&path)?;
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT);
+    let pin = dir.open_with(&pin_name, &options)?.into_std();
+    let pin_info = winapi_util::file::information(&pin)?;
     let in_place = hold.metadata()?.is_dir()
-        && fs::symlink_metadata(&path).is_ok()
+        && pin.metadata()?.is_file()
+        && pin_info.number_of_links() == 1
+        && is_direct_child_handle(hold, &pin, OsStr::new(&pin_name))?
         && hold.metadata()?.is_dir();
     if in_place {
         return Ok(pin);
     }
-    Err(io::Error::other(t!(
-        "core-privilege-became-a-link-in-use",
-        path = folder.display().to_string()
-    )))
+    Err(became_a_link())
 }
 
 /// Whether a file's name is what [`pin_held_folder`] calls one, and not a name a person gave a
@@ -1186,6 +1296,84 @@ public static class WamLink {{
         let parent = tempfile::tempdir()?;
         let folder = ProtectedFolder::new_in(parent.path(), "stage-")?;
         assert!(fs::rename(folder.path(), parent.path().join("moved")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn hold_real_child_folder_stays_inside_parent_and_rejects_links() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let root = parent.path().join("root");
+        let real_child = root.join("sub");
+        let elsewhere = parent.path().join("elsewhere");
+        fs::create_dir_all(&real_child)?;
+        fs::create_dir_all(&elsewhere)?;
+        let link = root.join("linked");
+        let made = hidden_command("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(&elsewhere)
+            .output()?;
+        assert!(made.status.success());
+
+        let root_hold = hold_real_folder(&root)?;
+        let child_hold = hold_real_child_folder(&root_hold, OsStr::new("sub"), &real_child)?;
+        assert!(child_hold.metadata()?.is_dir());
+        assert!(fs::rename(&real_child, root.join("moved")).is_err());
+        drop(child_hold);
+
+        assert!(hold_real_child_folder(&root_hold, OsStr::new("linked"), &link).is_err());
+        assert!(hold_real_child_folder(&root_hold, OsStr::new(".."), parent.path()).is_err());
+        assert!(
+            hold_real_child_folder(&root_hold, OsStr::new(r"sub\nested"), &real_child).is_err()
+        );
+        let missing =
+            hold_real_child_folder(&root_hold, OsStr::new("missing"), &root.join("missing"));
+        assert_eq!(
+            missing.err().map(|e| e.kind()),
+            Some(io::ErrorKind::NotFound)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn direct_child_handle_rejects_file_in_another_folder() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let folder = parent.path().join("folder");
+        let elsewhere = parent.path().join("elsewhere");
+        fs::create_dir_all(&folder)?;
+        fs::create_dir_all(&elsewhere)?;
+        let hold = hold_real_folder(&folder)?;
+        let decoy = elsewhere.join(".wam-pin-0123456789abcdef");
+        let decoy_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .access_mode(GENERIC_WRITE | FILE_READ_ATTRIBUTES)
+            .share_mode(0)
+            .open(&decoy)?;
+        assert!(!is_direct_child_handle(
+            &hold,
+            &decoy_file,
+            OsStr::new(".wam-pin-0123456789abcdef")
+        )?);
+        let real = folder.join(".wam-pin-fedcba9876543210");
+        let real_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .access_mode(GENERIC_WRITE | FILE_READ_ATTRIBUTES)
+            .share_mode(0)
+            .open(&real)?;
+        assert!(is_direct_child_handle(
+            &hold,
+            &real_file,
+            OsStr::new(".wam-pin-fedcba9876543210")
+        )?);
+        assert!(!is_direct_child_handle(
+            &hold,
+            &real_file,
+            OsStr::new(".wam-pin-0000000000000000")
+        )?);
         Ok(())
     }
 }

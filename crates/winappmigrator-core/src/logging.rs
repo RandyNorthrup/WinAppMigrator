@@ -348,8 +348,11 @@ mod tests {
         for index in 0..5 {
             let path = work.path().join(format!("app-{index}.log"));
             fs::write(&path, b"x")?;
-            let age = filetime::FileTime::from_unix_time(1_000_000 + index, 0);
-            filetime::set_file_mtime(&path, age)?;
+            let age = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + index);
+            OpenOptions::new()
+                .write(true)
+                .open(&path)?
+                .set_times(fs::FileTimes::new().set_modified(age))?;
         }
         fs::write(work.path().join("notes.txt"), b"keep")?;
 

@@ -1,9 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use filetime::{FileTime, set_file_times};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -1553,9 +1552,12 @@ fn copy_hashing_into_package(source: &Path, destination: &Path) -> Result<(Strin
         if let Some(modified) = crate::source_fs::metadata(source)
             .ok()
             .and_then(|metadata| metadata.modified().ok())
+            && let Ok(file) = OpenOptions::new().write(true).open(destination)
         {
-            let modified = FileTime::from_system_time(modified);
-            let _ = set_file_times(destination, modified, modified);
+            let times = FileTimes::new()
+                .set_accessed(modified)
+                .set_modified(modified);
+            let _ = file.set_times(times);
         }
         return Ok(fingerprint);
     }
@@ -1564,10 +1566,17 @@ fn copy_hashing_into_package(source: &Path, destination: &Path) -> Result<(Strin
         // succeeded; the bytes are what matter, so keep the copied file as-is.
         return Ok(fingerprint);
     };
+    if let Ok(file) = OpenOptions::new().write(true).open(destination) {
+        let mut times = FileTimes::new();
+        if let Ok(accessed) = metadata.accessed() {
+            times = times.set_accessed(accessed);
+        }
+        if let Ok(modified) = metadata.modified() {
+            times = times.set_modified(modified);
+        }
+        let _ = file.set_times(times);
+    }
     let _ = fs::set_permissions(destination, metadata.permissions());
-    let accessed = FileTime::from_last_access_time(&metadata);
-    let modified = FileTime::from_last_modification_time(&metadata);
-    let _ = set_file_times(destination, accessed, modified);
     Ok(fingerprint)
 }
 

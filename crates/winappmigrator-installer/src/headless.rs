@@ -6,6 +6,7 @@
 //! user-data restore is opt-in (`--restore-user-data`).
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -16,7 +17,7 @@ use winappmigrator_core::rollback::report_lines;
 use winappmigrator_core::{
     EmbeddedPackage, InstallMonitor, PackageManifest, RestoreOptions, Result, VerificationOptions,
     WinAppMigratorError, default_install_location, files_no_install_put_there,
-    has_embedded_self_archive, install_location_problem, install_places, preview_needs,
+    has_embedded_self_archive_in_file, install_location_problem, install_places, preview_needs,
     read_embedded_manifest, refuse_what_cannot_run_here, refuse_without_room_to_install,
     restore_package_monitored, system_changes_restoring, verify_unpacked_package,
 };
@@ -89,18 +90,18 @@ where
     T: Into<OsString> + Clone,
 {
     let raw_args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    let executable = std::env::current_exe()
+    let (mut file, executable) = winappmigrator_ui::hardening::open_running_executable()
         .map_err(|source| WinAppMigratorError::io("current executable path", source))?;
 
     // A bare stub (no embedded package) is only ever the template the app copies
     // when building an installer — it has nothing to install.
-    if !has_embedded_self_archive(&executable)? {
+    if !has_embedded_self_archive_in_file(&mut file, &executable)? {
         println!("{}", t!("installer-cli-stub"));
         println!("{}", t!("installer-cli-stub-how"));
         return Ok(EXIT_SUCCESS);
     }
 
-    let result = run_installer(raw_args, &executable);
+    let result = run_installer(raw_args, file, &executable);
     if let Some(state_root) = machine_state_root() {
         remove_staging_root_if_unused(&state_root);
     }
@@ -112,7 +113,7 @@ fn about_what(source: Option<&str>) -> String {
     source.map_or_else(String::new, |source| format!(" ({source})"))
 }
 
-fn run_installer(raw_args: Vec<OsString>, executable: &Path) -> Result<u8> {
+fn run_installer(raw_args: Vec<OsString>, file: File, executable: &Path) -> Result<u8> {
     let cli = InstallerCli::parse_from(raw_args);
     if cli.target_root.is_none() && !cli.apply && !cli.dry_run {
         println!("{}", t!("installer-cli-usage-title"));
@@ -129,8 +130,8 @@ fn run_installer(raw_args: Vec<OsString>, executable: &Path) -> Result<u8> {
         logging::open_machine_log();
     }
 
-    // Checked before anything is parsed, and held open so it cannot be swapped afterward.
-    let Some(package) = EmbeddedPackage::open(executable)? else {
+    // Checked before anything is parsed, through the same read-locked handle verified at startup.
+    let Some(package) = EmbeddedPackage::open_from_file(file, executable, &|| false)? else {
         return Err(WinAppMigratorError::InvalidInput(t!(
             "installer-cli-no-package"
         )));

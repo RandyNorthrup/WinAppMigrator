@@ -19,10 +19,12 @@ authors = ["Randy Northrup"]
 publish = false
 
 [workspace.dependencies]
+# Handle-relative directory operations (`NtCreateFile` with `RootDirectory`), so pinning
+# and walking folders never re-resolve paths through parent names that could turn into links.
+cap-std = "4.0.3"
 clap = { version = "4.6.1", features = ["derive"] }
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "wgpu_no_default_features"] }
 crc32fast = "1.5.0"
-filetime = "0.2.29"
 # The same one `zip` uses, for compressing a file's parts on many threads.
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 # How much room a drive has, which takes a Windows call this project cannot make itself.
@@ -41,7 +43,10 @@ ureq = { version = "2.12.1", default-features = false, features = ["native-tls",
 native-tls = "0.2.14"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
 walkdir = "2.5.0"
+winapi-util = "0.1.11"
 winreg = "0.56.0"
+# Already pulled in by `cap-std`; exposes a safe `GetFinalPathNameByHandleW` wrapper.
+winx = "0.36.5"
 zip = { version = "9.2.1", default-features = false, features = ["deflate"] }
 winappmigrator-core = { version = "0.7.5", path = "crates/winappmigrator-core" }
 winappmigrator-ui = { version = "0.7.5", path = "crates/winappmigrator-ui" }
