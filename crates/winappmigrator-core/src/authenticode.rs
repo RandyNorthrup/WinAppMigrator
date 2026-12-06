@@ -49,7 +49,7 @@ impl Signature {
     pub fn is_microsoft(&self) -> bool {
         let is_microsoft = |name: &Option<String>| {
             name.as_deref()
-                .and_then(|name| name_attribute(name, "O"))
+                .and_then(|name| unique_name_attribute(name, "O"))
                 .as_deref()
                 == Some(MICROSOFT_ORGANIZATION)
         };
@@ -99,6 +99,20 @@ pub fn check_microsoft_signature(path: &Path) -> Result<(), String> {
 /// `CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US`.
 /// A value holding a comma is quoted, and a quoted comma or `O=` is part of that value.
 fn name_attribute(name: &str, key: &str) -> Option<String> {
+    name_attributes(name, key)?.into_iter().next()
+}
+
+/// Like [`name_attribute`], but fails closed (`None`) if the attribute appears more than once,
+/// has an unclosed quote, or is mixed into a multi-valued RDN.
+fn unique_name_attribute(name: &str, key: &str) -> Option<String> {
+    let values = name_attributes(name, key)?;
+    (values.len() == 1)
+        .then(|| values.into_iter().next())
+        .flatten()
+}
+
+fn name_attributes(name: &str, key: &str) -> Option<Vec<String>> {
+    let mut values = Vec::new();
     let mut quoted = false;
     let mut start = 0;
     for (index, character) in name.char_indices().chain([(name.len(), ',')]) {
@@ -115,13 +129,16 @@ fn name_attribute(name: &str, key: &str) -> Option<String> {
                         .strip_prefix('"')
                         .and_then(|value| value.strip_suffix('"'))
                         .unwrap_or(value);
-                    return Some(value.replace("\"\"", "\""));
+                    values.push(value.replace("\"\"", "\""));
                 }
             }
             _ => {}
         }
     }
-    None
+    if quoted {
+        return None;
+    }
+    Some(values)
 }
 
 #[cfg(test)]
@@ -180,6 +197,8 @@ mod tests {
             "CN=Fabrikam, O=Microsoft Corporation Ltd, C=US",
             r#"CN="Fabrikam, O=Microsoft Corporation", O=Fabrikam, C=US"#,
             "OU=Microsoft Corporation, O=Fabrikam",
+            "CN=Fabrikam, O=Microsoft Corporation, O=Fabrikam, C=US",
+            r#"CN="Unclosed, O=Microsoft Corporation"#,
         ] {
             assert!(
                 !signature("Valid", subject, MICROSOFT_ISSUER).is_microsoft(),

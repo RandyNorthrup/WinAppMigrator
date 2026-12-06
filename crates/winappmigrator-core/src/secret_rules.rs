@@ -184,7 +184,7 @@ const CERTIFICATE_FILE_EXTENSIONS: &[&str] = &["cer", "crt"];
 /// A key in binary rather than text, which has no marker to find. Only this kind of file: the same
 /// structure in a `.crt` or a `.der` is what a public certificate looks like.
 const BINARY_KEY_FILE_EXTENSION: &str = "key";
-const PRIVATE_KEY_MARKER: &[u8] = b"PRIVATE KEY-----";
+const PRIVATE_KEY_MARKERS: &[&[u8]] = &[b"PRIVATE KEY-----", b"PGP PRIVATE KEY BLOCK-----"];
 const DER_SEQUENCE: u8 = 0x30;
 /// In a DER length, this bit says the rest of the byte is how many bytes the length takes.
 const DER_LONG_LENGTH: u8 = 0x80;
@@ -365,14 +365,21 @@ fn url_has_a_password(text: &str) -> bool {
 
 /// Whether a value's bytes, in hex, are a blob only that account on that PC can read.
 pub(crate) fn is_dpapi_hex(hex: &str) -> bool {
-    hex.get(DPAPI_GUID_OFFSET..)
-        .is_some_and(|rest| rest.starts_with(DPAPI_PROVIDER_GUID_HEX))
+    hex.get(DPAPI_GUID_OFFSET..DPAPI_GUID_OFFSET + DPAPI_PROVIDER_GUID_HEX.len())
+        .is_some_and(|guid| guid.eq_ignore_ascii_case(DPAPI_PROVIDER_GUID_HEX))
 }
 
 /// Whether a captured value is, or holds, a credential. A number is not one, and neither is what a
 /// flag holds. A blob only DPAPI can read is someone's secret, whatever it is called, and it could
 /// not be read on another PC anyway.
 pub fn is_secret_registry_value(entry: &RegistryEntry) -> bool {
+    if entry
+        .value_name
+        .as_deref()
+        .is_some_and(value_holds_credentials)
+    {
+        return true;
+    }
     if matches!(
         entry.value_kind,
         Some(
@@ -383,11 +390,18 @@ pub fn is_secret_registry_value(entry: &RegistryEntry) -> bool {
     }
     let text = entry.value_data.as_deref().unwrap_or_default();
     let hex = entry.value_bytes_hex.as_deref().unwrap_or_default();
-    let is_binary = entry.value_kind == Some(RegistryValueKind::Binary);
-    let holds_nothing = if is_binary {
-        hex.is_empty()
+    let is_text = matches!(
+        entry.value_kind,
+        None | Some(
+            RegistryValueKind::String
+                | RegistryValueKind::ExpandString
+                | RegistryValueKind::MultiString
+        )
+    );
+    let holds_nothing = if is_text {
+        text.trim().is_empty() && hex.is_empty()
     } else {
-        text.trim().is_empty()
+        hex.is_empty()
     };
     let name = entry
         .value_name
@@ -397,23 +411,11 @@ pub fn is_secret_registry_value(entry: &RegistryEntry) -> bool {
     let named_for_it = name.is_some_and(is_secret_value_name)
         && !is_a_placeholder(text)
         && !NOT_A_CREDENTIAL.contains(&text.trim().to_ascii_lowercase().as_str());
-    let is_text = matches!(
-        entry.value_kind,
-        None | Some(
-            RegistryValueKind::String
-                | RegistryValueKind::ExpandString
-                | RegistryValueKind::MultiString
-        )
-    );
     !holds_nothing
         && (named_for_it
-            || entry
-                .value_name
-                .as_deref()
-                .is_some_and(value_holds_credentials)
             || value_holds_credentials(text)
             || (is_text && !without_secret_arguments(text).1.is_empty())
-            || (is_binary && is_dpapi_hex(hex)))
+            || (!hex.is_empty() && is_dpapi_hex(hex)))
 }
 
 /// What names a default value: its key, unless that is a type whose name says nothing of what it
@@ -430,17 +432,18 @@ fn name_from_key(key_path: &str) -> Option<&str> {
 
 /// Whether there is a private key in this, written out in text of either width.
 fn holds_a_private_key(bytes: &[u8]) -> bool {
+    let has_marker = |haystack: &[u8]| -> bool {
+        PRIVATE_KEY_MARKERS.iter().any(|marker| {
+            haystack
+                .windows(marker.len())
+                .any(|window| window == *marker)
+        })
+    };
     let wide_at = |first_byte: usize| -> bool {
         let every_other: Vec<u8> = bytes.iter().skip(first_byte).step_by(2).copied().collect();
-        every_other
-            .windows(PRIVATE_KEY_MARKER.len())
-            .any(|window| window == PRIVATE_KEY_MARKER)
+        has_marker(&every_other)
     };
-    bytes
-        .windows(PRIVATE_KEY_MARKER.len())
-        .any(|window| window == PRIVATE_KEY_MARKER)
-        || wide_at(0)
-        || wide_at(1)
+    has_marker(bytes) || wide_at(0) || wide_at(1)
 }
 
 /// Whether these bytes are exactly one DER structure, which is what a key in binary is: a sequence
@@ -576,22 +579,43 @@ fn without_options(
 fn command_line_parts(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = None;
-    let mut quoted = false;
+    let mut quote: Option<char> = None;
+    let mut backslashes = 0_usize;
+    let mut prev: Option<char> = None;
     for (index, character) in text.char_indices() {
         match character {
-            '"' => {
-                quoted = !quoted;
+            '\\' => {
+                backslashes += 1;
                 start.get_or_insert(index);
             }
-            character if character.is_whitespace() && !quoted => {
+            '"' if quote != Some('\'') => {
+                if !(quote == Some('"') && backslashes % 2 == 1) {
+                    quote = if quote == Some('"') { None } else { Some('"') };
+                }
+                backslashes = 0;
+                start.get_or_insert(index);
+            }
+            '\'' if quote == Some('\'') => {
+                quote = None;
+                backslashes = 0;
+            }
+            '\'' if quote.is_none() && (start.is_none() || matches!(prev, Some('=' | ':'))) => {
+                quote = Some('\'');
+                backslashes = 0;
+                start.get_or_insert(index);
+            }
+            character if character.is_whitespace() && quote.is_none() => {
+                backslashes = 0;
                 if let Some(from) = start.take() {
                     parts.push(&text[from..index]);
                 }
             }
             _ => {
+                backslashes = 0;
                 start.get_or_insert(index);
             }
         }
+        prev = Some(character);
     }
     if let Some(from) = start {
         parts.push(&text[from..]);
@@ -1087,7 +1111,7 @@ fn read_key_file(file: &FileEntry, system: &SystemContext) -> Option<Vec<u8>> {
     {
         return None;
     }
-    crate::source_fs::read(&file.path).ok()
+    crate::source_fs::read_at_most(&file.path, MAX_KEY_FILE_BYTES).ok()
 }
 
 #[cfg(test)]
@@ -1439,6 +1463,29 @@ mod tests {
                 );
             }
         }
+        let pgp =
+            b"-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n-----END PGP PRIVATE KEY BLOCK-----\n";
+        assert!(is_secret_file(Path::new(r"C:\App\backup.key"), || Some(
+            pgp.to_vec()
+        )));
+        assert!(is_secret_file(Path::new(r"C:\App\backup.pem"), || Some(
+            pgp.to_vec()
+        )));
+        assert!(is_dpapi_hex("01000000D08C9DDF0115D1118C7A00C04FC297EB0100"));
+        let dword_url_name = entry(
+            "https://alice:hunter2@example.com/feed",
+            RegistryValueKind::Dword,
+            "1",
+            "",
+        );
+        assert!(is_secret_registry_value(&dword_url_name));
+        let none_dpapi = entry(
+            "Blob",
+            RegistryValueKind::None,
+            "",
+            "01000000D08C9DDF0115D1118C7A00C04FC297EB0100",
+        );
+        assert!(is_secret_registry_value(&none_dpapi));
     }
 
     #[test]
@@ -1463,6 +1510,13 @@ mod tests {
             ("--pass abc -v", "-v", vec!["pass"]),
             ("-pw abc -v", "-v", vec!["pw"]),
             (r#"--password "two words" -v"#, "-v", vec!["password"]),
+            (r#"--password "a \"b\" c" -v"#, "-v", vec!["password"]),
+            ("--password 'two words' -v", "-v", vec!["password"]),
+            (
+                r#"C:\Users\O'Brien\app.exe --token secret -v"#,
+                r#"C:\Users\O'Brien\app.exe -v"#,
+                vec!["token"],
+            ),
             (
                 "--db Server=x;Password=y; --run",
                 "--db --run",

@@ -1,13 +1,14 @@
 //! WinAppMigrator Client. Run it on the PC an app is moving off, and choose Network PC… in
 //! WinAppMigrator on the new one. See the library for what it does.
 
-use std::io::{self, BufRead};
-use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+use std::io::{self, BufRead, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::os::windows::process::CommandExt;
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winappmigrator_client::serve::serve;
 use winappmigrator_client::system::{
@@ -27,6 +28,10 @@ const ATTEMPTS_PER_CODE: u32 = 5;
 const WRONG_CODES_PER_RUN: u32 = 20;
 /// How long a wrong code holds up the next try.
 const WRONG_CODE_PAUSE: Duration = Duration::from_secs(2);
+/// Brief pause after a broken or timed-out pairing attempt so bad peers cannot spin the loop.
+const PAIR_ERROR_PAUSE: Duration = Duration::from_millis(250);
+/// Most UDP discovery replies sent per second, limiting subnet amplification.
+const MAX_DISCOVERY_REPLIES_PER_SEC: u32 = 10;
 /// How long pairing may take. A PC that connects and says nothing would otherwise keep any other
 /// from pairing for as long as it liked.
 const PAIRING_LIMIT: Duration = Duration::from_secs(15);
@@ -143,10 +148,11 @@ fn run() -> io::Result<()> {
         })
         .filter(|digits| digits.len() == winappmigrator_link::CODE_DIGITS)
         .map(|digits| format!("{} {}", &digits[..3], &digits[3..]));
-    let code = Arc::new(Mutex::new(match given {
+    let mut serving_code = match given {
         Some(code) => code,
         None => new_code()?,
-    }));
+    };
+    let locked_out = Arc::new(AtomicBool::new(false));
 
     let announcement = Announcement {
         magic: MAGIC.to_owned(),
@@ -160,7 +166,8 @@ fn run() -> io::Result<()> {
     let discovery = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT));
     match discovery {
         Ok(socket) => {
-            thread::spawn(move || answer_queries(&socket, &announcement));
+            let discovery_stop = Arc::clone(&locked_out);
+            thread::spawn(move || answer_queries(&socket, &announcement, &discovery_stop));
         }
         Err(error) => {
             println!(
@@ -198,13 +205,15 @@ fn run() -> io::Result<()> {
             bits = bits
         )
     );
-    println!("{}", t!("client-pairing-code", code = lock(&code)));
+    println!(
+        "{}",
+        t!("client-pairing-code", code = serving_code.as_str())
+    );
     println!();
     println!("{}", t!("client-pairing-steps"));
     println!();
 
     let root = snapshot.root.clone();
-    let serving_code = Arc::clone(&code);
     thread::spawn(move || {
         let mut wrong = 0;
         let mut wrong_in_all = 0;
@@ -216,13 +225,12 @@ fn run() -> io::Result<()> {
                 |_| UNKNOWN_PC.to_owned(),
                 |address| address.ip().to_string(),
             );
-            let _ = stream.set_read_timeout(Some(PAIRING_LIMIT));
-            let _ = stream.set_write_timeout(Some(PAIRING_LIMIT));
             // Each answer goes as soon as it is sealed, rather than waiting to be joined by more.
             let _ = stream.set_nodelay(true);
-            let current = lock(&serving_code);
-            match pair_as_client(stream, &current) {
-                Ok(mut channel) => {
+            let deadline_stream = DeadlineStream::new(stream, Instant::now() + PAIRING_LIMIT);
+            match pair_as_client(deadline_stream, &serving_code) {
+                Ok(channel) => {
+                    let mut channel = channel.map_stream(DeadlineStream::into_inner);
                     wrong = 0;
                     let _ = channel.stream().set_read_timeout(Some(IDLE_LIMIT));
                     let _ = channel.stream().set_write_timeout(Some(SEND_LIMIT));
@@ -251,6 +259,7 @@ fn run() -> io::Result<()> {
                     wrong_in_all += 1;
                     println!("{}", t!("client-wrong-code", from = from.as_str()));
                     if wrong_in_all >= WRONG_CODES_PER_RUN {
+                        locked_out.store(true, Ordering::Relaxed);
                         println!();
                         println!("{}", t!("client-too-many-wrong-codes"));
                         return;
@@ -260,20 +269,21 @@ fn run() -> io::Result<()> {
                         wrong = 0;
                         if let Ok(fresh) = new_code() {
                             println!("{}", t!("client-new-code", code = fresh.as_str()));
-                            if let Ok(mut code) = serving_code.lock() {
-                                *code = fresh;
-                            }
+                            serving_code = fresh;
                         }
                     }
                 }
-                Err(error) => println!(
-                    "{}",
-                    t!(
-                        "client-pair-failed",
-                        from = from.as_str(),
-                        error = error.to_string()
-                    )
-                ),
+                Err(error) => {
+                    println!(
+                        "{}",
+                        t!(
+                            "client-pair-failed",
+                            from = from.as_str(),
+                            error = error.to_string()
+                        )
+                    );
+                    thread::sleep(PAIR_ERROR_PAUSE);
+                }
             }
         }
     });
@@ -294,18 +304,79 @@ fn speak() {
     }
 }
 
-fn answer_queries(socket: &UdpSocket, announcement: &Announcement) {
+fn answer_queries(socket: &UdpSocket, announcement: &Announcement, locked_out: &AtomicBool) {
     let mut buffer = [0_u8; 2048];
+    let mut window_start = Instant::now();
+    let mut sent_in_window = 0_u32;
     loop {
         let Ok((length, from)) = socket.recv_from(&mut buffer) else {
             continue;
         };
+        if locked_out.load(Ordering::Relaxed) {
+            continue;
+        }
+        if from.port() == 0
+            || from.port() == DISCOVERY_PORT
+            || from.ip().is_multicast()
+            || from.ip().is_unspecified()
+        {
+            continue;
+        }
+        let now = Instant::now();
+        if now.duration_since(window_start) >= Duration::from_secs(1) {
+            window_start = now;
+            sent_in_window = 0;
+        }
+        if sent_in_window >= MAX_DISCOVERY_REPLIES_PER_SEC {
+            continue;
+        }
         if let Some(reply) = answer(&buffer[..length], announcement) {
+            sent_in_window += 1;
             let _ = socket.send_to(&reply, from);
         }
     }
 }
 
-fn lock(code: &Mutex<String>) -> String {
-    code.lock().map(|code| code.clone()).unwrap_or_default()
+/// Bounds a pairing handshake to one overall wall-clock deadline so a slow peer cannot drip bytes
+/// indefinitely past `PAIRING_LIMIT`.
+struct DeadlineStream {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineStream {
+    fn new(stream: TcpStream, deadline: Instant) -> Self {
+        Self { stream, deadline }
+    }
+
+    fn into_inner(self) -> TcpStream {
+        self.stream
+    }
+
+    fn remaining(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "pairing timed out"))
+    }
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.remaining()?;
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(buf)
+    }
+}
+
+impl Write for DeadlineStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let left = self.remaining()?;
+        self.stream.set_write_timeout(Some(left))?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }

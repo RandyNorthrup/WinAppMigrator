@@ -9,9 +9,10 @@ use std::time::{Duration, SystemTime};
 
 use winappmigrator_core::file_discovery::first_link_to;
 use winappmigrator_core::journal::{STAGING_PREFIX, admin_only_staging_root, staging_root_in};
-use winappmigrator_core::path_utils::is_network_path;
+use winappmigrator_core::path_utils::{is_network_path, system_root};
 use winappmigrator_core::privilege::{
-    ProtectedFolder, TOOL_TEMP_PREFIX, others_could_keep_a_folder_made_in, tool_temp_root_in,
+    ProtectedFolder, TOOL_TEMP_PREFIX, is_elevated, others_could_keep_a_folder_made_in,
+    tool_temp_root_in,
 };
 use winappmigrator_core::space::{on_same_volume, volume_stats_at};
 use winappmigrator_i18n::t;
@@ -40,21 +41,39 @@ pub fn sweep_stale_extractions(executable: &Path, state_root: Option<&Path>) {
     sweep_extractions_older_than(executable, state_root, SystemTime::now(), STALE_AFTER);
 }
 
+fn safe_temp_dir() -> std::path::PathBuf {
+    if is_elevated() {
+        system_root().join("Temp")
+    } else {
+        std::env::temp_dir()
+    }
+}
+
+fn is_safe_local_folder(path: &Path) -> bool {
+    !is_network_path(&path.to_string_lossy()) && first_link_to(path).is_none()
+}
+
 fn sweep_extractions_older_than(
     executable: &Path,
     state_root: Option<&Path>,
     now: SystemTime,
     age: Duration,
 ) {
-    let mut roots = vec![std::env::temp_dir()];
+    let mut roots = vec![safe_temp_dir()];
     if let Some(parent) = executable.parent() {
         let parent = parent.to_path_buf();
         if !roots.contains(&parent) {
             roots.push(parent);
         }
     }
-    roots.extend(state_root.map(staging_root_in));
-    let sweep = |root: &Path, prefix: &str| {
+    let admin_staging = state_root.map(staging_root_in);
+    let sweep = |root: &Path, prefix: &str, trusted_admin_root: bool| {
+        if !is_safe_local_folder(root) {
+            return;
+        }
+        if is_elevated() && !trusted_admin_root && others_could_keep_a_folder_made_in(root) {
+            return;
+        }
         let Ok(entries) = std::fs::read_dir(root) else {
             return;
         };
@@ -70,11 +89,14 @@ fn sweep_extractions_older_than(
         }
     };
     for root in &roots {
-        sweep(root, EXTRACTION_PREFIX);
+        sweep(root, EXTRACTION_PREFIX, false);
+    }
+    if let Some(staging) = admin_staging.as_deref() {
+        sweep(staging, EXTRACTION_PREFIX, true);
     }
     // What a setup program unpacked, if the installer that started it never got to remove it.
     if let Some(state_root) = state_root {
-        sweep(&tool_temp_root_in(state_root), TOOL_TEMP_PREFIX);
+        sweep(&tool_temp_root_in(state_root), TOOL_TEMP_PREFIX, true);
     }
 }
 
@@ -172,8 +194,11 @@ fn create_staging_dir_where(
             None
         }
     });
-    let beside_installer = executable.parent();
-    let temp = std::env::temp_dir();
+    let beside_installer = executable
+        .parent()
+        .filter(|place| is_safe_local_folder(place));
+    let temp = safe_temp_dir();
+    let temp = is_safe_local_folder(&temp).then_some(temp);
     let has_room = |place: &Path, needed: u64| {
         volume_stats_at(place).is_none_or(|stats| stats.free_bytes >= needed)
     };
@@ -211,8 +236,10 @@ fn create_staging_dir_where(
     {
         return Ok(staging);
     }
-    if has_room(&temp, unpacked_bytes)
-        && let Some(staging) = make_in(&temp)
+    if let Some(temp) = temp
+        .as_deref()
+        .filter(|place| has_room(place, unpacked_bytes))
+        && let Some(staging) = make_in(temp)
     {
         return Ok(staging);
     }
@@ -222,7 +249,7 @@ fn create_staging_dir_where(
         .and_then(make_in_protected)
         .or_else(|| destination.and_then(make_in))
         .or_else(|| beside_installer.and_then(make_in))
-        .or_else(|| make_in(&temp))
+        .or_else(|| temp.as_deref().and_then(make_in))
         .ok_or_else(|| {
             let said = match why_not_the_records_folder
                 .take()

@@ -3896,13 +3896,8 @@ fn apply_scheduled_task(
         })
         .map_err(|error| problem("journal_write_failed", error.to_string()))?;
 
-    let xml_path = write_task_definition(&options.package_root, &task.xml).map_err(|error| {
-        warning_io(
-            "scheduled_task_xml_write_failed",
-            &options.package_root,
-            error,
-        )
-    })?;
+    let xml_path = write_task_definition(journal.folder(), &task.xml)
+        .map_err(|error| warning_io("scheduled_task_xml_write_failed", journal.folder(), error))?;
     let script = register_task_script(
         &xml_path,
         &task.entry.task_path,
@@ -3999,6 +3994,21 @@ fn apply_shortcut(
     }
     let _pinned = pin_path_below_root(&placement.root, destination).map_err(invalid_destination)?;
     let replaces = fs::symlink_metadata(destination).is_ok();
+    let parent = destination.parent().ok_or_else(|| {
+        invalid_destination(WinAppMigratorError::InvalidInput(t!(
+            "core-restore-no-parent-folder",
+            path = destination.display().to_string()
+        )))
+    })?;
+    let partial = parent.join(partial_file_name());
+    let ext = destination
+        .extension()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("lnk");
+    let staged = journal
+        .folder()
+        .join(format!("shortcut-{}.{ext}", partial_file_name()));
     let backup = journal
         .note_file(
             destination,
@@ -4006,7 +4016,7 @@ fn apply_shortcut(
             ItemKind::Program,
             replaces,
             None,
-            None,
+            Some(&partial),
         )
         .map_err(journal_failed)?;
     if let Some(number) = backup {
@@ -4014,7 +4024,19 @@ fn apply_shortcut(
             .back_up(destination, number)
             .map_err(journal_failed)?;
     }
-    if let Err(warning) = run_powershell_script(&shortcut_script(shortcut)) {
+    // Render the shortcut inside the admin-only journal folder first, then copy to a fresh sibling
+    // `.partial` file and rename over `destination` so links and hard links cannot be written through.
+    let written = run_powershell_script(&shortcut_script_to(shortcut, &staged)).and_then(|()| {
+        write_partial_copy_of(&staged, &partial, replaces, None)
+            .and_then(|()| {
+                fs::rename(&partial, destination)
+                    .map_err(|error| WinAppMigratorError::io(destination, error))
+            })
+            .map_err(journal_failed)
+    });
+    let _ = fs::remove_file(&staged);
+    if let Err(warning) = written {
+        let _ = fs::remove_file(&partial);
         if let Some(found) = backup.and_then(|number| find_backup(journal.folder(), number))
             && let Err(error) = put_back_backup(&found, destination)
         {
@@ -4046,7 +4068,7 @@ fn apply_shortcut(
     ))
 }
 
-fn shortcut_script(shortcut: &ReviewedShortcut) -> String {
+fn shortcut_script_to(shortcut: &ReviewedShortcut, output_path: &Path) -> String {
     let given = |value: Option<&str>| {
         value.map_or_else(
             || "$null".to_owned(),
@@ -4055,7 +4077,7 @@ fn shortcut_script(shortcut: &ReviewedShortcut) -> String {
     };
     format!(
         "{POWERSHELL_IMPORT_UTILITY}{POWERSHELL_SHORTCUTS}Save-WamShortcut '{}' '{}' {} {} {}",
-        escape_powershell_single(&shortcut.placement.destination.display().to_string()),
+        escape_powershell_single(&output_path.display().to_string()),
         escape_powershell_single(&shortcut.target.display().to_string()),
         given(shortcut.arguments.as_deref()),
         given(shortcut.working_directory.as_deref()),

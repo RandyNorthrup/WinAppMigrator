@@ -507,6 +507,7 @@ const TEXT_ONLY_VALUES: &[&str] = &[
     "categorymessagefile",
     "parametermessagefile",
     "explorercommandhandler",
+    "isolatedcommand",
     "localservice",
     "runas",
     "serverexecutable",
@@ -1132,6 +1133,12 @@ fn system_key_refusal(
         .as_deref()
         .is_some_and(|name| name.eq_ignore_ascii_case(SERVICE_DLL_VALUE));
     if names_dll {
+        if !matches!(
+            entry.value_kind,
+            Some(RegistryValueKind::String | RegistryValueKind::ExpandString)
+        ) {
+            return Some(t!("core-policy-service-dll"));
+        }
         let dll = expand(&map.rewrite(entry.value_data.as_deref().unwrap_or_default()));
         if !map.is_restored_file(Path::new(dll.trim().trim_matches('"'))) {
             return Some(t!("core-policy-service-dll"));
@@ -1278,20 +1285,24 @@ impl PackageRegistrations {
                 }
             }
             let name = entry.value_name.as_deref().unwrap_or_default();
-            if key == REGISTERED_APPLICATIONS_KEY {
+            // Only text values say what a registration points to; a numeric or binary value can
+            // hold unrelated display text and must not vouch for a capability, class, or driver.
+            let holds_text = matches!(
+                entry.value_kind,
+                None | Some(RegistryValueKind::String | RegistryValueKind::ExpandString)
+            );
+            if holds_text && key == REGISTERED_APPLICATIONS_KEY {
                 known.capabilities.push(normalized_key(
                     entry.value_data.as_deref().unwrap_or_default(),
                 ));
             }
-            // It says nothing of what it holds, however it came to have some text.
-            let holds_something = entry.value_kind != Some(RegistryValueKind::None);
             if let Some(class) = key.strip_prefix(CLASSES_PREFIX)
                 && name.eq_ignore_ascii_case(URL_PROTOCOL_VALUE)
                 && !class.contains('\\')
             {
                 known.url_protocols.insert(class.to_owned());
             }
-            if holds_something
+            if holds_text
                 && let Some(class) = key.strip_prefix(CLASSES_PREFIX)
                 && class.contains(SHELL_SEGMENT)
                 && class.ends_with(OPEN_COMMAND_TAIL)
@@ -1305,7 +1316,7 @@ impl PackageRegistrations {
                     .classes_that_run_it
                     .insert(class.split('\\').next().unwrap_or_default().to_owned());
             }
-            if holds_something && let Some(rest) = key.strip_prefix(CLSID_PREFIX) {
+            if holds_text && let Some(rest) = key.strip_prefix(CLSID_PREFIX) {
                 let class = rest.split('\\').next().unwrap_or_default().to_owned();
                 match class_server_says(rest, entry, map, expand, windows_dir) {
                     ClassServerSays::ItsOwn(file) => {
@@ -1318,7 +1329,7 @@ impl PackageRegistrations {
                     ClassServerSays::Nothing => {}
                 }
             }
-            if holds_something
+            if holds_text
                 && let Some(rest) = key.strip_prefix(TYPE_LIBRARY_PREFIX)
                 && restored_type_library_file(rest, entry, map, expand)
             {
@@ -1326,7 +1337,7 @@ impl PackageRegistrations {
                     .type_libraries
                     .insert(rest.split('\\').next().unwrap_or_default().to_owned());
             }
-            if holds_something
+            if holds_text
                 && let Some(rest) = key.strip_prefix(&format!(r"{ODBC_DRIVERS_KEY}\"))
                 && !rest.contains('\\')
                 && name.eq_ignore_ascii_case(ODBC_DRIVER_FILE_VALUES[0])
@@ -1793,7 +1804,7 @@ fn odbc_source_refusal(
         let path = Path::new(text.trim().trim_matches('"'));
         if value == ODBC_DRIVER_FILE_VALUES[0] {
             let fine = map.is_restored_file(path)
-                || path_is_strictly_inside(path, windows_dir)
+                || (path.is_absolute() && is_a_program_of_windows(path, windows_dir))
                 || known
                     .odbc_drivers
                     .contains(&text.trim().to_ascii_lowercase());
@@ -1944,6 +1955,33 @@ fn class_command_refusal(
         .as_deref()
         .unwrap_or_default()
         .to_ascii_lowercase();
+    let is_text = matches!(
+        entry.value_kind,
+        Some(RegistryValueKind::String | RegistryValueKind::ExpandString)
+    );
+    if key.ends_with(r"\shellnew") {
+        if name == "command" {
+            if !is_text {
+                return Some(t!("core-policy-not-text"));
+            }
+            return (!command_runs_restored_file(&text, map))
+                .then(|| t!("core-policy-command-runs-other"));
+        }
+        if name == "handler" {
+            if !is_text {
+                return Some(t!("core-policy-not-text"));
+            }
+            return (!known.classes.contains(&class_named_by(&text)))
+                .then(|| t!("core-policy-command-handler"));
+        }
+    }
+    if key.contains(SHELL_SEGMENT) && key.ends_with(r"\droptarget") && name == "clsid" {
+        if !is_text {
+            return Some(t!("core-policy-not-text"));
+        }
+        return (!known.classes.contains(&class_named_by(&text)))
+            .then(|| t!("core-policy-command-handler"));
+    }
     if key.contains(SHELL_SEGMENT) && VERB_HANDLER_VALUES.contains(&name.as_str()) {
         return (!known.classes.contains(&class_named_by(&text)))
             .then(|| t!("core-policy-command-handler"));
@@ -2247,8 +2285,17 @@ pub fn registration_of(entry: &RegistryEntry) -> Option<Registration> {
         });
     }
     let lower_value_name = value_name.to_ascii_lowercase();
+    if let Some(on) = class.strip_suffix(r"\shellnew")
+        && matches!(lower_value_name.as_str(), "command" | "handler")
+    {
+        return Some(Registration::ShellCommand {
+            on: original_class[..on.len()].to_owned(),
+            verb: "ShellNew".to_owned(),
+        });
+    }
     let handled = VERB_HANDLER_VALUES.contains(&lower_value_name.as_str())
-        || VERB_MENU_VALUES.contains(&lower_value_name.as_str());
+        || VERB_MENU_VALUES.contains(&lower_value_name.as_str())
+        || (class.ends_with(r"\droptarget") && lower_value_name == "clsid");
     if let Some(at) = class.find(SHELL_SEGMENT)
         && (class.ends_with(OPEN_COMMAND_TAIL) || handled)
     {
@@ -2280,15 +2327,18 @@ pub fn firewall_refusal(
         || name.len() > FIREWALL_RULE_NAME_LIMIT
         || name
             .chars()
-            .any(|character| character.is_control() || character == '"')
+            .any(|character| character.is_control() || matches!(character, '"' | '|'))
+        || (name.starts_with('@') && is_network_path(name))
     {
         return Some(t!("core-policy-firewall-name"));
     }
     if rule.description.as_deref().is_some_and(|text| {
+        let trimmed = text.trim();
         text.len() > FIREWALL_DESCRIPTION_LIMIT
             || text
                 .chars()
-                .any(|character| character.is_control() || character == '"')
+                .any(|character| character.is_control() || matches!(character, '"' | '|'))
+            || (trimmed.starts_with('@') && is_network_path(trimmed))
     }) {
         return Some(t!("core-policy-firewall-description"));
     }
@@ -2707,6 +2757,10 @@ fn child_text(parent: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+fn is_valid_task_segment(segment: &str) -> bool {
+    winappmigrator_link::paths::is_ordinary_name(segment) && !segment.contains(['[', ']'])
+}
+
 /// Why a scheduled task must not be restored, if so. `xml` has already been rewritten for
 /// the target.
 pub fn task_refusal(
@@ -2716,21 +2770,17 @@ pub fn task_refusal(
     map: &RestoreMap,
     expand: &dyn Fn(&str) -> String,
 ) -> Option<String> {
-    if task_name.is_empty()
-        || task_name.chars().any(|character| {
-            character.is_control()
-                || matches!(
-                    character,
-                    '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
-                )
-        })
-    {
+    if !is_valid_task_segment(task_name) {
         return Some(t!("core-policy-task-name"));
     }
-    if !task_path.starts_with('\\')
-        || !task_path.ends_with('\\')
-        || task_path.split('\\').any(|part| part == "..")
-    {
+    let valid_folder = task_path == r"\"
+        || (task_path.starts_with('\\')
+            && task_path.ends_with('\\')
+            && task_path.len() >= 3
+            && task_path[1..task_path.len() - 1]
+                .split('\\')
+                .all(is_valid_task_segment));
+    if !valid_folder {
         return Some(t!("core-policy-task-folder"));
     }
     if task_path
@@ -6260,5 +6310,136 @@ mod tests {
             })
         );
         assert_eq!(of(r"Software\Acme", Some("Theme"), "dark"), None);
+    }
+
+    #[test]
+    fn hardening_policy_checks_reject_sneaky_registrations_firewall_and_tasks() {
+        let map = app_map();
+        let no_services = HashSet::new();
+        let identity = no_expanding;
+        let windows = Path::new(r"C:\Windows");
+
+        // Non-text class server must not vouch for a class in PackageRegistrations.
+        let mut fake_server = machine(
+            r"Software\Classes\CLSID\{11111111-1111-1111-1111-111111111111}\InprocServer32",
+            None,
+            r"C:\Program Files\Acme\acme.exe",
+        );
+        fake_server.value_kind = Some(RegistryValueKind::Binary);
+        let regs = PackageRegistrations::of(&[&fake_server], &[], &map, &identity, windows);
+        assert!(
+            regs.server_of_class("{11111111-1111-1111-1111-111111111111}")
+                .is_none()
+        );
+
+        // IsolatedCommand and ServiceDll must hold text, not binary/dword data.
+        let mut isolated = machine(
+            r"Software\Classes\Acme.File\shell\open\command",
+            Some("IsolatedCommand"),
+            r#""C:\Program Files\Acme\acme.exe" "%1""#,
+        );
+        isolated.value_kind = Some(RegistryValueKind::Binary);
+        assert!(registered_value_refusal(&isolated, &map, &regs, &identity).is_some());
+
+        let mut services = HashSet::new();
+        services.insert("acmesvc".to_owned());
+        let mut service_dll = machine(
+            r"SYSTEM\CurrentControlSet\Services\AcmeSvc\Parameters",
+            Some("ServiceDll"),
+            r"C:\Program Files\Acme\acme.exe",
+        );
+        service_dll.value_kind = Some(RegistryValueKind::Binary);
+        assert!(registry_refusal(&service_dll, &map, &services, &identity).is_some());
+
+        // ShellNew command/handler and DropTarget CLSID are gated and reported.
+        let bad_shell_new = machine(
+            r"Software\Classes\.acme\ShellNew",
+            Some("Command"),
+            r"C:\Windows\System32\cmd.exe /c whoami",
+        );
+        assert!(registered_value_refusal(&bad_shell_new, &map, &regs, &identity).is_some());
+        assert!(matches!(
+            registration_of(&bad_shell_new),
+            Some(Registration::ShellCommand { .. })
+        ));
+
+        let bad_drop_target = machine(
+            r"Software\Classes\Acme.File\shell\open\DropTarget",
+            Some("CLSID"),
+            "{22222222-2222-2222-2222-222222222222}",
+        );
+        assert!(registered_value_refusal(&bad_drop_target, &map, &regs, &identity).is_some());
+        assert!(matches!(
+            registration_of(&bad_drop_target),
+            Some(Registration::ShellCommand { .. })
+        ));
+
+        // ODBC driver under C:\Windows\Temp is writable by users and must be refused.
+        let odbc_temp = machine(
+            r"Software\ODBC\ODBC.INI\AcmeDsn",
+            Some("Driver"),
+            r"C:\Windows\Temp\evil.dll",
+        );
+        let odbc_unit = registration_unit_of(&odbc_temp);
+        assert!(odbc_unit.is_some());
+        if let Some(unit) = odbc_unit {
+            assert!(
+                registration_refusal(
+                    &unit,
+                    &[&odbc_temp],
+                    &map,
+                    &regs,
+                    &no_services,
+                    &identity,
+                    windows
+                )
+                .is_some()
+            );
+        }
+
+        // Firewall rules reject pipe delimiters and @\\server\share indirect resource strings.
+        let base_rule = FirewallRuleEntry {
+            name: "Acme Rule".to_owned(),
+            description: None,
+            direction: "In".to_owned(),
+            action: "Allow".to_owned(),
+            enabled: true,
+            program: r"C:\Program Files\Acme\acme.exe".into(),
+            service: None,
+            protocol: Some("TCP".to_owned()),
+            local_ports: vec!["8080".to_owned()],
+            remote_ports: Vec::new(),
+            local_addresses: Vec::new(),
+            remote_addresses: Vec::new(),
+            profiles: Vec::new(),
+            not_carried: Vec::new(),
+        };
+        assert!(firewall_refusal(&base_rule, &map, &no_services).is_none());
+        let pipe_rule = FirewallRuleEntry {
+            name: "Acme|Evil".to_owned(),
+            ..base_rule.clone()
+        };
+        assert!(firewall_refusal(&pipe_rule, &map, &no_services).is_some());
+        let indirect_rule = FirewallRuleEntry {
+            description: Some(r"@\\attacker\share\res.dll,-100".to_owned()),
+            ..base_rule
+        };
+        assert!(firewall_refusal(&indirect_rule, &map, &no_services).is_some());
+
+        // Task paths with empty, dot, trailing-dot, wildcard-bracket, or newline segments are refused.
+        let xml = task_xml(&exec(r"D:\Apps\Acme\acme.exe"), "");
+        for (path, name) in [
+            (r"\\Acme\", "Run"),
+            (r"\.\Acme\", "Run"),
+            (r"\Acme.\", "Run"),
+            (r"\Acme[1]\", "Run"),
+            (r"\Acme\", "Run[1]"),
+            (r"\Acme\", "Run\nNow"),
+        ] {
+            assert!(
+                task_verdict(path, name, &xml).is_some(),
+                "expected refusal for path={path:?} name={name:?}"
+            );
+        }
     }
 }

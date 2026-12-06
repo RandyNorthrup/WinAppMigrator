@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use winappmigrator_core::journal::{UNINSTALL_FLAG, machine_state_root};
+use winappmigrator_core::journal::{UNINSTALL_FLAG, is_valid_install_id, machine_state_root};
 use winappmigrator_core::logging;
 use winappmigrator_core::rollback::{
     UninstallOutcome, open_install, report_lines, schedule_removal_of_running_uninstaller,
@@ -41,9 +41,12 @@ pub struct UninstallCli {
 
 /// True when the command line asks for an uninstall.
 pub fn is_requested(args: &[std::ffi::OsString]) -> bool {
-    args.iter()
-        .skip(1)
-        .any(|argument| argument == UNINSTALL_FLAG)
+    args.iter().skip(1).any(|argument| {
+        argument == UNINSTALL_FLAG
+            || argument
+                .to_str()
+                .is_some_and(|text| text.starts_with("--uninstall="))
+    })
 }
 
 /// Where installs are recorded. Fixed, and not something a command line can change.
@@ -96,13 +99,22 @@ fn no_window_text(error: &str, id: &str) -> String {
         |_| t!("uninstaller-this-program"),
         |path| format!("\"{}\"", path.display()),
     );
-    // The command itself is not translated: it is what is typed.
-    format!(
-        "{}\n\n{}\n\n{}\n\n{this_program} {UNINSTALL_FLAG} {id} --quiet",
-        t!("uninstaller-window-failed", error = error),
-        winappmigrator_ui::needs_direct3d_12_text(),
-        t!("uninstaller-window-failed-quiet")
-    )
+    // Only echo `--uninstall <id> --quiet` when `id` is a valid install identifier so an untrusted
+    // argument cannot inject shell text into the copy-paste command shown for an elevated prompt.
+    if is_valid_install_id(id) {
+        format!(
+            "{}\n\n{}\n\n{}\n\n{this_program} {UNINSTALL_FLAG} {id} --quiet",
+            t!("uninstaller-window-failed", error = error),
+            winappmigrator_ui::needs_direct3d_12_text(),
+            t!("uninstaller-window-failed-quiet")
+        )
+    } else {
+        format!(
+            "{}\n\n{}",
+            t!("uninstaller-window-failed", error = error),
+            winappmigrator_ui::needs_direct3d_12_text(),
+        )
+    }
 }
 
 /// Uninstall with no window. `Ok(false)` means something could not be undone.

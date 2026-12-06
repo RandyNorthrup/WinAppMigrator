@@ -222,7 +222,6 @@ impl RunState {
     pub fn begin() -> io::Result<Self> {
         fs::create_dir_all(safe_folder())?;
         let path = state_path();
-        let left_by_another = path.exists();
         // Held from here, so that the record is read, undone and started again by this run alone.
         let mut file = OpenOptions::new()
             .read(true)
@@ -238,9 +237,9 @@ impl RunState {
                     error
                 }
             })?;
-        if left_by_another {
-            let mut left = String::new();
-            file.read_to_string(&mut left)?;
+        let mut left = String::new();
+        file.read_to_string(&mut left)?;
+        if !left.is_empty() {
             undo(&left);
             file.set_len(0)?;
             file.rewind()?;
@@ -332,8 +331,26 @@ fn safe_folder() -> PathBuf {
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
-    let plain = |path: &Path| path.to_string_lossy().trim_end_matches('\\').to_lowercase();
-    plain(left) == plain(right)
+    let normalize = |path: &Path| {
+        let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let text = resolved.to_string_lossy().replace('/', "\\");
+        let stripped = text
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .unwrap_or_else(|| text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned());
+        stripped.trim_end_matches('\\').to_lowercase()
+    };
+    normalize(left) == normalize(right)
+}
+
+fn is_generated_copy_name(name: &str) -> bool {
+    name.strip_prefix("WinAppMigrator Client ")
+        .and_then(|rest| rest.strip_suffix(".exe"))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn has_unsafe_cmd_char(text: &str) -> bool {
+    text.contains(['%', '!', '"', '^', '&', '|', '<', '>', '\n', '\r', '\0'])
 }
 
 /// Whether this is a copy in [`safe_folder`].
@@ -351,6 +368,21 @@ pub fn runs_from_safe_folder() -> bool {
 pub fn run_from_safe_folder() -> io::Result<ExitStatus> {
     let folder = safe_folder();
     fs::create_dir_all(&folder)?;
+    // Tighten folder ACLs to Administrators and SYSTEM in case GPO sets CREATOR OWNER to the
+    // admin's unelevated account.
+    let _ = windows_tool("icacls.exe")
+        .arg(&folder)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "*S-1-5-18:(OI)(CI)F",
+            "/Q",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     // What an earlier run could not remove. One still in use is left, and so is the record of what an
     // earlier run did, which the run started here undoes.
     if let Ok(entries) = fs::read_dir(&folder) {
@@ -388,15 +420,33 @@ fn remove_this_copy_once_ended() {
     if !runs_from_safe_folder() {
         return;
     }
+    let is_our_copy = program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_generated_copy_name);
+    if !is_our_copy {
+        return;
+    }
     // `ping` is what waits: `cmd` has no pause that needs no console. Named by where it is, so that no
     // other `ping` can be found first.
     let ping = windows_folder().join(r"System32\PING.EXE");
+    let folder = safe_folder();
+    let ping_text = ping.to_string_lossy();
+    let program_text = program.to_string_lossy();
+    let folder_text = folder.to_string_lossy();
+    if [
+        ping_text.as_ref(),
+        program_text.as_ref(),
+        folder_text.as_ref(),
+    ]
+    .into_iter()
+    .any(has_unsafe_cmd_char)
+    {
+        return;
+    }
     let _ = windows_tool("cmd.exe")
         .raw_arg(format!(
-            "/d /s /c \"\"{}\" -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rd \"{}\"\"",
-            ping.display(),
-            program.display(),
-            safe_folder().display()
+            "/D /V:OFF /E:ON /S /C \"\"{ping_text}\" -n 3 127.0.0.1 >nul & del /f /q \"{program_text}\" & rd \"{folder_text}\"\"",
         ))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -446,7 +496,7 @@ impl Snapshot {
             )));
         };
         if !output.status.success()
-            || !id.starts_with('{')
+            || !is_snapshot_id(id)
             || !device.starts_with(r"\\?\GLOBALROOT\Device\")
         {
             return Err(io::Error::other(t!(
@@ -455,7 +505,10 @@ impl Snapshot {
                 details = text.as_str()
             )));
         }
-        state.note(&format!("snapshot {id}"))?;
+        if let Err(error) = state.note(&format!("snapshot {id}")) {
+            remove_snapshot(id);
+            return Err(error);
+        }
         Ok(Self {
             id: id.to_owned(),
             root: PathBuf::from(format!("{device}\\")),
@@ -468,15 +521,18 @@ impl Snapshot {
     }
 }
 
-fn remove_snapshot(id: &str) {
-    // Only ever a shadow copy's ID, which is all a record can make this delete.
-    let is_an_id = id.len() == 38
+fn is_snapshot_id(id: &str) -> bool {
+    id.len() == 38
         && id.starts_with('{')
         && id.ends_with('}')
         && id[1..37]
             .chars()
-            .all(|character| character.is_ascii_hexdigit() || character == '-');
-    if !is_an_id {
+            .all(|character| character.is_ascii_hexdigit() || character == '-')
+}
+
+fn remove_snapshot(id: &str) {
+    // Only ever a shadow copy's ID, which is all a record can make this delete.
+    if !is_snapshot_id(id) {
         return;
     }
     let _ = powershell(&format!(
@@ -539,5 +595,20 @@ mod tests {
         assert!(about.windows_name.starts_with("Windows"), "{about:?}");
         assert!(!about.computer_name.is_empty());
         assert!(!about.architecture.is_empty());
+    }
+
+    #[test]
+    fn generated_copy_name_and_cmd_safety_guards() {
+        assert!(is_generated_copy_name("WinAppMigrator Client 1234.exe"));
+        assert!(!is_generated_copy_name("WinAppMigrator Client.exe"));
+        assert!(!is_generated_copy_name("WinAppMigrator Client abc.exe"));
+        assert!(has_unsafe_cmd_char("C:\\foo!bar\\x"));
+        assert!(has_unsafe_cmd_char("C:\\foo%TEMP%\\x"));
+        assert!(has_unsafe_cmd_char("C:\\foo&calc\\x"));
+        assert!(!has_unsafe_cmd_char(
+            r"C:\Program Files\WinAppMigrator Client\WinAppMigrator Client 42.exe"
+        ));
+        assert!(is_snapshot_id("{12345678-1234-1234-1234-1234567890ab}"));
+        assert!(!is_snapshot_id("{short}"));
     }
 }

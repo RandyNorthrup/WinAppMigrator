@@ -188,6 +188,15 @@ impl AttachedImage {
         let image = fs::canonicalize(image)
             .map(|path| strip_verbatim(&path))
             .map_err(|error| WinAppMigratorError::io(image, error))?;
+        if !DISK_IMAGE_EXTENSIONS
+            .iter()
+            .any(|extension| path_has_extension(&image, extension))
+        {
+            return Err(WinAppMigratorError::InvalidInput(t!(
+                "core-image-not-attachable",
+                path = image.display().to_string()
+            )));
+        }
         if !fs::metadata(&image).is_ok_and(|metadata| metadata.is_file()) {
             return Err(WinAppMigratorError::InvalidInput(t!(
                 "core-image-not-a-file",
@@ -243,7 +252,9 @@ impl AttachedImage {
         let mut attached = Self {
             image,
             volumes: Vec::new(),
-            attached_here: listed.lines().any(|line| line.trim() == ATTACHED_MARKER),
+            attached_here: listed
+                .lines()
+                .any(|line| line.trim_start_matches('\u{feff}').trim() == ATTACHED_MARKER),
             folder_path: folder.path().to_path_buf(),
             _lease: lease,
             folder: Some(folder),
@@ -448,10 +459,13 @@ fn kind_of_image(image: &mut (impl Read + Seek)) -> io::Result<ImageKind> {
         let Some(disk_type) = be_u32(&footer, VHD_DISK_TYPE_AT) else {
             continue;
         };
-        if disk_type == VHD_DIFFERENCING {
-            return Ok(ImageKind::Differencing);
+        match disk_type {
+            // 2 = Fixed, 3 = Dynamic (self-contained whole disks).
+            2 | 3 => known = true,
+            // 4 = Differencing, 5/6 = legacy differencing/undo variants.
+            VHD_DIFFERENCING | 5 | 6 => return Ok(ImageKind::Differencing),
+            _ => return Ok(ImageKind::Unreadable),
         }
-        known = true;
     }
     Ok(if known {
         ImageKind::Whole
@@ -483,6 +497,10 @@ fn vhdx_has_parent(image: &mut (impl Read + Seek)) -> io::Result<Option<bool>> {
             };
             if entry[..16] != VHDX_METADATA_REGION {
                 continue;
+            }
+            if has_metadata {
+                // MS-VHDX forbids duplicate metadata regions; reject to prevent quadratic scans.
+                return Ok(None);
             }
             let Some(region) = le_u64(entry, 16) else {
                 return Ok(None);
@@ -526,6 +544,10 @@ fn metadata_has_parent(image: &mut (impl Read + Seek), region: u64) -> io::Resul
         }
         if item != VHDX_FILE_PARAMETERS {
             continue;
+        }
+        if said.is_some() {
+            // Reject duplicate File Parameters entries per MS-VHDX.
+            return Ok(None);
         }
         let Some(parameters_at) =
             le_u32(entry, 16).and_then(|offset| region.checked_add(u64::from(offset)))

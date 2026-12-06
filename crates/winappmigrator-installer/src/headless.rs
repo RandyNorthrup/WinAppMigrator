@@ -184,35 +184,33 @@ fn run_installer(raw_args: Vec<OsString>, executable: &Path) -> Result<u8> {
 
     // The same list the window asks about, before any of it, so that a script can see what it
     // agreed to, which the install then holds itself to.
-    let listed = system_changes_restoring(
+    let changes = system_changes_restoring(
         &manifest,
         &target_root,
         cli.restore_user_data,
         restore_license,
+    )?;
+    println!(
+        "{}",
+        t!(
+            "installer-cli-sets-up",
+            count = digits(changes.changes.len())
+        )
     );
-    if let Ok(changes) = listed.as_ref() {
+    for change in &changes.changes {
         println!(
-            "{}",
-            t!(
-                "installer-cli-sets-up",
-                count = digits(changes.changes.len())
-            )
+            "  {}: {}: {}",
+            change.kind.label(),
+            change.title,
+            change.detail
         );
-        for change in &changes.changes {
-            println!(
-                "  {}: {}: {}",
-                change.kind.label(),
-                change.title,
-                change.detail
-            );
-        }
-        for note in &changes.notes {
-            println!("  {}", t!("installer-cli-note", note = note.as_str()));
-        }
+    }
+    for note in &changes.notes {
+        println!("  {}", t!("installer-cli-note", note = note.as_str()));
     }
     let result = restore_package_monitored(
         &RestoreOptions {
-            agreed_to: listed.ok().filter(|_| cli.apply),
+            agreed_to: cli.apply.then_some(changes),
             package_root: temp_dir.path().to_path_buf(),
             target_root: target_root.clone(),
             dry_run: cli.dry_run || !cli.apply,
@@ -353,21 +351,18 @@ fn refuse_a_folder_with_files(target_root: &Path, force: bool, state_root: &Path
 /// The install location asked for, or else where the package's app was, if the same checks
 /// the window makes allow it. A package names that itself, so it is not to be taken on trust.
 fn choose_target_root(asked_for: Option<PathBuf>, manifest: &PackageManifest) -> Result<PathBuf> {
-    if let Some(asked_for) = asked_for {
-        return Ok(asked_for);
-    }
-    let Some(recorded) = default_install_location(manifest) else {
-        return Err(WinAppMigratorError::InvalidInput(t!(
-            "installer-cli-no-location"
-        )));
+    let target = match asked_for {
+        Some(asked_for) => asked_for,
+        None => default_install_location(manifest)
+            .ok_or_else(|| WinAppMigratorError::InvalidInput(t!("installer-cli-no-location")))?,
     };
-    match install_location_problem(&recorded) {
+    match install_location_problem(&target) {
         Some(problem) => Err(WinAppMigratorError::InvalidInput(t!(
             "installer-cli-location-refused",
-            path = recorded.display().to_string(),
+            path = target.display().to_string(),
             problem = problem
         ))),
-        None => Ok(recorded),
+        None => Ok(target),
     }
 }
 

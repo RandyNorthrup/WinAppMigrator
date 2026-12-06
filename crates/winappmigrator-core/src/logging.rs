@@ -13,15 +13,20 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use time::OffsetDateTime;
 use tracing_subscriber::fmt::MakeWriter;
 
+use crate::file_discovery::first_link_to;
 use crate::journal::machine_state_root;
+use crate::path_utils::is_network_path;
 use crate::privilege::{ensure_protected_folder, is_elevated};
+
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 const LOGS_FOLDER: &str = "logs";
 const LOG_EXTENSION: &str = "log";
@@ -90,9 +95,11 @@ impl LogSink {
         Ok(path)
     }
 
-    /// Also log to a file someone asked for by name. It has to be new, which keeps an elevated
-    /// process from following a link planted at that name or writing over anything.
+    /// Also log to a file someone asked for by name. It has to be new, local, in ordinary names,
+    /// and not under a link, which keeps an elevated process from reaching the network, opening a
+    /// stream or device, following a dangling link, or writing over anything.
     pub fn also_to(&self, path: &Path) -> io::Result<()> {
+        validate_log_path(path)?;
         let file = new_log_file(path)?;
         if let Ok(mut destinations) = self.destinations.lock() {
             destinations.files.push(BoundedFile {
@@ -151,8 +158,63 @@ impl<'a> MakeWriter<'a> for LogSink {
     }
 }
 
+fn validate_log_path(path: &Path) -> io::Result<()> {
+    if path.as_os_str().is_empty() || is_network_path(&path.to_string_lossy()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "log path must be on a local disk",
+        ));
+    }
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "log path must not contain '..'",
+                ));
+            }
+            Component::Normal(segment) => {
+                has_normal = true;
+                let Some(name) = segment.to_str() else {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "log path must be valid UTF-8",
+                    ));
+                };
+                if !winappmigrator_link::paths::is_ordinary_name(name) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "log path contains a disallowed file name",
+                    ));
+                }
+            }
+        }
+    }
+    if !has_normal {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "log path must name a file",
+        ));
+    }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+        && first_link_to(parent).is_some()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "log path must not pass through a link",
+        ));
+    }
+    Ok(())
+}
+
 fn new_log_file(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
 }
 
 /// When a run started and which process it is, so names sort by time and never collide.
@@ -323,6 +385,16 @@ mod tests {
         let mut writer = sink.clone();
         writer.write_all(b"written\n")?;
         assert_eq!(fs::read(&wanted)?, b"written\n");
+
+        for bad in [
+            PathBuf::from(r"\\attacker\share\out.log"),
+            work.path().join("victim.txt:stream"),
+            work.path().join(r"..\escape.log"),
+            work.path().join("CON.log"),
+            work.path().join("trailing."),
+        ] {
+            assert!(sink.also_to(&bad).is_err(), "{bad:?}");
+        }
         Ok(())
     }
 

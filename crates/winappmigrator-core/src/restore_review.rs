@@ -649,7 +649,15 @@ impl<'a> ReviewedPackage<'a> {
         let entries: Vec<&RegistryEntry> = manifest
             .registry_keys_exported
             .iter()
-            .chain(license_entries)
+            .chain(license_entries.iter().filter(|entry| {
+                entry.hive != RegistryHive::LocalMachine && !is_autostart_entry(entry)
+            }))
+            .filter(|entry| entry.hive != RegistryHive::CurrentUser || self.user_account_known)
+            .collect();
+        let restorable: Vec<&RegistryEntry> = entries
+            .iter()
+            .copied()
+            .filter(|entry| registry_refusal(entry, &self.map, restored_services, expand).is_none())
             .collect();
         let destinations: Vec<&Path> = self
             .files
@@ -657,7 +665,7 @@ impl<'a> ReviewedPackage<'a> {
             .filter_map(|file| self.map.runnable_destination_of(&file.original_path))
             .collect();
         self.registrations =
-            PackageRegistrations::of(&entries, &destinations, &self.map, expand, system_root());
+            PackageRegistrations::of(&restorable, &destinations, &self.map, expand, system_root());
         let mut units: HashMap<String, Vec<&RegistryEntry>> = HashMap::new();
         for entry in &entries {
             if let Some(unit) = registration_unit_of(entry) {

@@ -114,12 +114,14 @@ pub struct SecureChannel<S> {
 
 /// Pair as the builder, with the code the person read off the old PC.
 pub fn pair_as_builder<S: Read + Write>(mut stream: S, code: &str) -> Result<SecureChannel<S>> {
+    let digits = validated_code(code)?;
     let (state, outbound) = Spake2::<Ed25519Group>::start_a_with_rng(
-        &Password::new(code_bytes(code).as_bytes()),
+        &Password::new(digits.as_bytes()),
         &Identity::new(BUILDER_IDENTITY),
         &Identity::new(CLIENT_IDENTITY),
         Drawn::from_windows()?,
     );
+    drop(digits);
     write_plain(&mut stream, HELLO)?;
     write_plain(&mut stream, &outbound)?;
     let inbound = read_plain(&mut stream).map_err(closed_means_wrong_code)?;
@@ -130,7 +132,7 @@ pub fn pair_as_builder<S: Read + Write>(mut stream: S, code: &str) -> Result<Sec
     zeroize::Zeroize::zeroize(&mut key);
     let mut channel = channel?;
     channel.send(BUILDER_CONFIRMS)?;
-    match channel.receive() {
+    match channel.receive_at_most(CLIENT_CONFIRMS.len()) {
         Ok(confirmed) if confirmed == CLIENT_CONFIRMS => Ok(channel),
         Ok(_) => Err(LinkError::Protocol("it did not confirm the key".to_owned())),
         Err(LinkError::Tampered | LinkError::Closed) => Err(LinkError::WrongCode),
@@ -144,6 +146,7 @@ pub fn pair_as_builder<S: Read + Write>(mut stream: S, code: &str) -> Result<Sec
 /// Pair as the client, with the code it is showing. [`LinkError::WrongCode`] means the builder
 /// did not have it.
 pub fn pair_as_client<S: Read + Write>(mut stream: S, code: &str) -> Result<SecureChannel<S>> {
+    let digits = validated_code(code)?;
     if read_plain(&mut stream)? != HELLO {
         return Err(LinkError::Protocol(
             "it is not a WinAppMigrator builder of this version".to_owned(),
@@ -151,11 +154,12 @@ pub fn pair_as_client<S: Read + Write>(mut stream: S, code: &str) -> Result<Secu
     }
     let inbound = read_plain(&mut stream)?;
     let (state, outbound) = Spake2::<Ed25519Group>::start_b_with_rng(
-        &Password::new(code_bytes(code).as_bytes()),
+        &Password::new(digits.as_bytes()),
         &Identity::new(BUILDER_IDENTITY),
         &Identity::new(CLIENT_IDENTITY),
         Drawn::from_windows()?,
     );
+    drop(digits);
     write_plain(&mut stream, &outbound)?;
     let mut key = state
         .finish(&inbound)
@@ -163,7 +167,7 @@ pub fn pair_as_client<S: Read + Write>(mut stream: S, code: &str) -> Result<Secu
     let channel = SecureChannel::new(stream, &key, Side::Client, &inbound, &outbound);
     zeroize::Zeroize::zeroize(&mut key);
     let mut channel = channel?;
-    match channel.receive() {
+    match channel.receive_at_most(BUILDER_CONFIRMS.len()) {
         Ok(confirmed) if confirmed == BUILDER_CONFIRMS => {}
         Ok(_) => return Err(LinkError::Protocol("it did not confirm the key".to_owned())),
         Err(LinkError::Tampered) => return Err(LinkError::WrongCode),
@@ -174,8 +178,16 @@ pub fn pair_as_client<S: Read + Write>(mut stream: S, code: &str) -> Result<Secu
 }
 
 /// Only the digits of a code count, so `123 456` and `123-456` are the same code.
-fn code_bytes(code: &str) -> String {
-    code.chars().filter(char::is_ascii_digit).collect()
+fn code_bytes(code: &str) -> zeroize::Zeroizing<String> {
+    zeroize::Zeroizing::new(code.chars().filter(char::is_ascii_digit).collect())
+}
+
+fn validated_code(code: &str) -> Result<zeroize::Zeroizing<String>> {
+    let digits = code_bytes(code);
+    if digits.len() != crate::CODE_DIGITS {
+        return Err(LinkError::WrongCode);
+    }
+    Ok(digits)
 }
 
 fn closed_means_wrong_code(error: LinkError) -> LinkError {
@@ -249,6 +261,11 @@ impl<S: Read + Write> SecureChannel<S> {
 
     /// Receive and open one message.
     pub fn receive(&mut self) -> Result<Vec<u8>> {
+        self.receive_at_most(MAX_MESSAGE)
+    }
+
+    /// Receive and open one message no longer than `max_plain` plaintext bytes.
+    fn receive_at_most(&mut self, max_plain: usize) -> Result<Vec<u8>> {
         let mut length = [0_u8; 4];
         if let Err(error) = self.stream.read_exact(&mut length) {
             return Err(if error.kind() == io::ErrorKind::UnexpectedEof {
@@ -258,7 +275,8 @@ impl<S: Read + Write> SecureChannel<S> {
             });
         }
         let length = u32::from_be_bytes(length) as usize;
-        if !(TAG_BYTES..=MAX_MESSAGE + TAG_BYTES).contains(&length) {
+        let ceiling = max_plain.min(MAX_MESSAGE) + TAG_BYTES;
+        if !(TAG_BYTES..=ceiling).contains(&length) {
             return Err(LinkError::Tampered);
         }
         let mut sealed = vec![0_u8; length];
@@ -275,6 +293,17 @@ impl<S: Read + Write> SecureChannel<S> {
     /// The connection under the link, for setting how long it waits.
     pub fn stream(&self) -> &S {
         &self.stream
+    }
+
+    /// Swap the underlying transport wrapper while keeping the channel's keys and counters.
+    pub fn map_stream<T>(self, map: impl FnOnce(S) -> T) -> SecureChannel<T> {
+        SecureChannel {
+            stream: map(self.stream),
+            sealing: self.sealing,
+            opening: self.opening,
+            sent: self.sent,
+            received: self.received,
+        }
     }
 }
 
@@ -451,8 +480,25 @@ mod tests {
 
     #[test]
     fn only_the_digits_of_a_code_count() {
-        assert_eq!(code_bytes("482 913"), "482913");
-        assert_eq!(code_bytes("482-913\r\n"), "482913");
+        assert_eq!(code_bytes("482 913").as_str(), "482913");
+        assert_eq!(code_bytes("482-913\r\n").as_str(), "482913");
+        assert!(matches!(validated_code(""), Err(LinkError::WrongCode)));
+        assert!(matches!(validated_code("12345"), Err(LinkError::WrongCode)));
+        assert!(matches!(
+            validated_code("1234567"),
+            Err(LinkError::WrongCode)
+        ));
+    }
+
+    #[test]
+    fn receive_at_most_refuses_oversized_frame_before_reading() {
+        let (_, mut client) = channels();
+        let too_big = u32::try_from(BUILDER_CONFIRMS.len() + TAG_BYTES + 1).unwrap_or(u32::MAX);
+        client.stream.input = io::Cursor::new(too_big.to_be_bytes().to_vec());
+        assert!(matches!(
+            client.receive_at_most(BUILDER_CONFIRMS.len()),
+            Err(LinkError::Tampered)
+        ));
     }
 
     #[test]

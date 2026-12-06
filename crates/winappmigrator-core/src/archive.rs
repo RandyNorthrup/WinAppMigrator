@@ -63,11 +63,18 @@ const PE32_PLUS_MAGIC: u16 = 0x20B;
 const PE_CHECKSUM_FIELD: u64 = 64;
 const PE_CHECKSUM_LEN: usize = 4;
 const PE_DATA_DIRECTORY_ENTRY_LEN: usize = 8;
+/// Index of the Authenticode security directory entry inside the PE data directories array.
+const PE_SECURITY_DIRECTORY_INDEX: u32 = 4;
+/// Offset of `NumberOfRvaAndSizes` from the start of the optional header.
+const PE32_NUMBER_OF_RVA_AND_SIZES: u64 = 92;
+const PE32_PLUS_NUMBER_OF_RVA_AND_SIZES: u64 = 108;
 /// Offset of the security data directory from the start of the optional header.
 const PE32_SECURITY_DIRECTORY: u64 = 128;
 const PE32_PLUS_SECURITY_DIRECTORY: u64 = 144;
 /// Signing tools align the certificate table to 8 bytes with zero padding.
 const MAX_SIGNATURE_PADDING: u64 = 7;
+/// Upper bound on a PE installer stub read into memory when carving `uninstall.exe`.
+const MAX_STUB_BYTES: u64 = 128 * 1024 * 1024;
 /// Upper bound for a single file read out of a package into memory (the manifest).
 const MAX_EMBEDDED_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 
@@ -353,7 +360,7 @@ fn read_one_entry<R: Read + Seek>(
         if read == 0 {
             break;
         }
-        size += read as u64;
+        size = size.saturating_add(read as u64);
         if size > declared {
             return Err(WinAppMigratorError::Archive(t!(
                 "core-archive-holds-more",
@@ -385,7 +392,11 @@ pub fn create_self_extracting_archive(
     let archive_len = fs::metadata(archive_path)
         .map_err(|error| WinAppMigratorError::io(archive_path, error))?
         .len();
-    refuse_oversized_installer(stub_len(stub)? + archive_len + SFX_FOOTER_LEN)?;
+    refuse_oversized_installer(
+        stub_len(stub)?
+            .saturating_add(archive_len)
+            .saturating_add(SFX_FOOTER_LEN),
+    )?;
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent).map_err(|error| WinAppMigratorError::io(parent, error))?;
     }
@@ -868,7 +879,15 @@ impl EmbeddedPackage {
             .file
             .try_clone()
             .map_err(|error| WinAppMigratorError::io(installer_package(), error))?;
-        let image = read_stub_image(&mut file, self.location.stub_len)
+        let Some(image_end) = pe_image_end(&mut file, self.location.stub_len)
+            .map_err(|error| WinAppMigratorError::io(installer_package(), error))?
+            .filter(|&end| end <= self.location.stub_len && end <= MAX_STUB_BYTES)
+        else {
+            return Err(WinAppMigratorError::InvalidInput(t!(
+                "core-archive-stub-not-a-program"
+            )));
+        };
+        let image = read_stub_image(&mut file, image_end)
             .map_err(|error| WinAppMigratorError::io(installer_package(), error))?;
         let image = bare_stub_image(image)
             .map_err(|error| WinAppMigratorError::io(installer_package(), error))??;
@@ -890,11 +909,23 @@ impl EmbeddedPackage {
         let entry = archive
             .by_name(name)
             .map_err(|error| WinAppMigratorError::Archive(name_and_error(name, &error)))?;
+        if entry.size() > MAX_EMBEDDED_FILE_BYTES {
+            return Err(WinAppMigratorError::Archive(t!(
+                "core-archive-holds-more",
+                name = name
+            )));
+        }
         let mut bytes = Vec::new();
         entry
-            .take(MAX_EMBEDDED_FILE_BYTES)
+            .take(MAX_EMBEDDED_FILE_BYTES.saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|error| WinAppMigratorError::Archive(name_and_error(name, &error)))?;
+        if bytes.len() as u64 > MAX_EMBEDDED_FILE_BYTES {
+            return Err(WinAppMigratorError::Archive(t!(
+                "core-archive-holds-more",
+                name = name
+            )));
+        }
         Ok(bytes)
     }
 }
@@ -934,10 +965,8 @@ fn bare_stub_image(mut image: Vec<u8>) -> io::Result<Result<Vec<u8>>> {
         return Ok(Err(not_a_stub()));
     };
     let optional_header = pe_offset + PE_SIGNATURE_LEN + COFF_HEADER_LEN;
-    let directory = match read_u16_at(&mut reader, len, optional_header)? {
-        Some(PE32_MAGIC) => optional_header + PE32_SECURITY_DIRECTORY,
-        Some(PE32_PLUS_MAGIC) => optional_header + PE32_PLUS_SECURITY_DIRECTORY,
-        _ => return Ok(Err(not_a_stub())),
+    let Some(directory) = security_directory_offset(&mut reader, len, pe_offset)? else {
+        return Ok(Err(not_a_stub()));
     };
     let checksum = optional_header + PE_CHECKSUM_FIELD;
     if image_end > len
@@ -1277,6 +1306,43 @@ struct CertificateTable {
     size: u64,
 }
 
+/// Offset of the PE security data directory entry when the optional header is large enough to
+/// hold it and `NumberOfRvaAndSizes` covers index 4.
+fn security_directory_offset<F: Read + Seek>(
+    file: &mut F,
+    file_len: u64,
+    pe_offset: u64,
+) -> io::Result<Option<u64>> {
+    let Some(optional_header_size) =
+        read_u16_at(file, file_len, pe_offset + PE_OPTIONAL_HEADER_SIZE_FIELD)?
+    else {
+        return Ok(None);
+    };
+    let optional_header = pe_offset + PE_SIGNATURE_LEN + COFF_HEADER_LEN;
+    let Some(magic) = read_u16_at(file, file_len, optional_header)? else {
+        return Ok(None);
+    };
+    let (rva_count_offset, relative_directory) = match magic {
+        PE32_MAGIC => (PE32_NUMBER_OF_RVA_AND_SIZES, PE32_SECURITY_DIRECTORY),
+        PE32_PLUS_MAGIC => (
+            PE32_PLUS_NUMBER_OF_RVA_AND_SIZES,
+            PE32_PLUS_SECURITY_DIRECTORY,
+        ),
+        _ => return Ok(None),
+    };
+    let needed = relative_directory + PE_DATA_DIRECTORY_ENTRY_LEN as u64;
+    if u64::from(optional_header_size) < needed {
+        return Ok(None);
+    }
+    let Some(rva_count) = read_u32_at(file, file_len, optional_header + rva_count_offset)? else {
+        return Ok(None);
+    };
+    if rva_count <= PE_SECURITY_DIRECTORY_INDEX {
+        return Ok(None);
+    }
+    Ok(Some(optional_header + relative_directory))
+}
+
 /// Read the PE security data directory. Anything that is not a well-formed PE
 /// has no certificate table.
 fn certificate_table<F: Read + Seek>(
@@ -1286,15 +1352,8 @@ fn certificate_table<F: Read + Seek>(
     let Some(pe_offset) = pe_header(file, file_len)? else {
         return Ok(None);
     };
-
-    let optional_header = pe_offset + PE_SIGNATURE_LEN + COFF_HEADER_LEN;
-    let Some(magic) = read_u16_at(file, file_len, optional_header)? else {
+    let Some(directory) = security_directory_offset(file, file_len, pe_offset)? else {
         return Ok(None);
-    };
-    let directory = match magic {
-        PE32_MAGIC => optional_header + PE32_SECURITY_DIRECTORY,
-        PE32_PLUS_MAGIC => optional_header + PE32_PLUS_SECURITY_DIRECTORY,
-        _ => return Ok(None),
     };
     let (Some(offset), Some(size)) = (
         read_u32_at(file, file_len, directory)?,
@@ -1573,8 +1632,13 @@ mod tests {
         bytes[PE_HEADER_OFFSET_FIELD as usize..PE_HEADER_OFFSET_FIELD as usize + 4]
             .copy_from_slice(&(PE_OFFSET as u32).to_le_bytes());
         bytes[PE_OFFSET..PE_OFFSET + 4].copy_from_slice(PE_SIGNATURE);
+        bytes[PE_OFFSET + PE_OPTIONAL_HEADER_SIZE_FIELD as usize
+            ..PE_OFFSET + PE_OPTIONAL_HEADER_SIZE_FIELD as usize + 2]
+            .copy_from_slice(&0xF0_u16.to_le_bytes());
         let optional = PE_OFFSET + (PE_SIGNATURE_LEN + COFF_HEADER_LEN) as usize;
         bytes[optional..optional + 2].copy_from_slice(&PE32_PLUS_MAGIC.to_le_bytes());
+        let rva_count = optional + PE32_PLUS_NUMBER_OF_RVA_AND_SIZES as usize;
+        bytes[rva_count..rva_count + 4].copy_from_slice(&16_u32.to_le_bytes());
         if let Some(table) = certificate {
             let directory = optional + PE32_PLUS_SECURITY_DIRECTORY as usize;
             bytes[directory..directory + 4].copy_from_slice(&(table.offset as u32).to_le_bytes());

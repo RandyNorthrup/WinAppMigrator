@@ -13,7 +13,7 @@
 //! package the payload is. A payload has to carry a valid Microsoft signature both when it
 //! is downloaded and just before it runs, or it does not run.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -44,6 +44,14 @@ const WINGET_EXE: &str = "winget.exe";
 /// `winget install` exits with this when the package is already present and no
 /// applicable upgrade is available.
 const WINGET_UPDATE_NOT_APPLICABLE: i32 = 0x8A15_002B_u32.cast_signed();
+/// `APPINSTALLER_CLI_ERROR_INSTALL_DOWNGRADE` (`0x8A15010E`, `-1978334962`).
+/// Normalized winget code when the underlying installer reports a higher version is already installed.
+const WINGET_INSTALL_DOWNGRADE: i32 = 0x8A15_010E_u32.cast_signed();
+/// `APPINSTALLER_CLI_ERROR_INSTALL_REBOOT_REQUIRED_TO_FINISH` (`0x8A150109`, `-1978334967`).
+/// Normalized winget code when installation succeeded and a reboot is required to complete it.
+const WINGET_INSTALL_REBOOT_REQUIRED: i32 = 0x8A15_0109_u32.cast_signed();
+/// Standard Windows Installer exit code for success with reboot required (`ERROR_SUCCESS_REBOOT_REQUIRED`).
+const ERROR_SUCCESS_REBOOT_REQUIRED: i32 = 3010;
 const WINDOWS_APPS_FOLDER: &str = "WindowsApps";
 const DISM_EXE: &str = "dism";
 /// Where the package keeps prerequisite payloads, and the only place one can be run from.
@@ -347,9 +355,12 @@ fn trying_again(waits: &[Duration], mut attempt: impl FnMut() -> Result<()>) -> 
 }
 
 fn download_once(url: &str, dest: &Path) -> Result<()> {
-    let connector = native_tls::TlsConnector::new().map_err(|error| {
-        WinAppMigratorError::Network(t!("core-runtime-tls-failed", error = error.to_string()))
-    })?;
+    let connector = native_tls::TlsConnector::builder()
+        .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
+        .build()
+        .map_err(|error| {
+            WinAppMigratorError::Network(t!("core-runtime-tls-failed", error = error.to_string()))
+        })?;
     let agent = ureq::AgentBuilder::new()
         .tls_connector(Arc::new(connector))
         // This one also covers each redirect, which is where a download would be led off
@@ -358,6 +369,7 @@ fn download_once(url: &str, dest: &Path) -> Result<()> {
         .redirects(MAX_DOWNLOAD_REDIRECTS)
         .timeout_connect(Duration::from_secs(30))
         .timeout_read(DOWNLOAD_TIMEOUT)
+        .timeout(DOWNLOAD_TIMEOUT)
         .build();
     let response = agent.get(url).call().map_err(|error| {
         WinAppMigratorError::Network(t!(
@@ -367,39 +379,91 @@ fn download_once(url: &str, dest: &Path) -> Result<()> {
         ))
     })?;
 
+    let says_it_is = response
+        .header("Content-Length")
+        .and_then(|length| length.parse::<u64>().ok());
+    if let Some(length) = says_it_is.filter(|length| *length > MAX_DOWNLOAD_BYTES) {
+        return Err(WinAppMigratorError::Network(t!(
+            "core-runtime-download-unreadable",
+            url = url,
+            error = format!("size {length} exceeds limit of {MAX_DOWNLOAD_BYTES} bytes")
+        )));
+    }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|error| WinAppMigratorError::io(parent, error))?;
     }
-    let says_it_is = response
-        .header("Content-Length")
-        .and_then(|length| length.parse::<usize>().ok());
-    let mut bytes = Vec::new();
-    response
-        .into_reader()
-        .take(MAX_DOWNLOAD_BYTES)
-        .read_to_end(&mut bytes)
-        .map_err(|error| {
-            WinAppMigratorError::Network(t!(
-                "core-runtime-download-unreadable",
-                url = url,
-                error = error.to_string()
-            ))
-        })?;
-    if bytes.is_empty() {
+    let partial = dest.with_extension(format!("download-{}.partial", std::process::id()));
+    let _ = std::fs::remove_file(&partial);
+    let write_result = (|| -> Result<u64> {
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)
+            .map_err(|error| WinAppMigratorError::io(&partial, error))?;
+        let mut reader = response.into_reader().take(MAX_DOWNLOAD_BYTES + 1);
+        let mut chunk = [0_u8; 64 * 1024];
+        let mut total: u64 = 0;
+        let deadline = Instant::now() + DOWNLOAD_TIMEOUT;
+        loop {
+            if Instant::now() >= deadline {
+                return Err(WinAppMigratorError::Network(t!(
+                    "core-runtime-download-unreadable",
+                    url = url,
+                    error = "download timed out"
+                )));
+            }
+            let read = reader.read(&mut chunk).map_err(|error| {
+                WinAppMigratorError::Network(t!(
+                    "core-runtime-download-unreadable",
+                    url = url,
+                    error = error.to_string()
+                ))
+            })?;
+            if read == 0 {
+                break;
+            }
+            total = total.saturating_add(read as u64);
+            if total > MAX_DOWNLOAD_BYTES {
+                return Err(WinAppMigratorError::Network(t!(
+                    "core-runtime-download-unreadable",
+                    url = url,
+                    error = format!("response exceeded limit of {MAX_DOWNLOAD_BYTES} bytes")
+                )));
+            }
+            out.write_all(&chunk[..read])
+                .map_err(|error| WinAppMigratorError::io(&partial, error))?;
+        }
+        out.flush()
+            .map_err(|error| WinAppMigratorError::io(&partial, error))?;
+        Ok(total)
+    })();
+    let total = match write_result {
+        Ok(total) => total,
+        Err(error) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(error);
+        }
+    };
+    if total == 0 {
+        let _ = std::fs::remove_file(&partial);
         return Err(WinAppMigratorError::Network(t!(
             "core-runtime-download-empty",
             url = url
         )));
     }
-    if let Some(length) = says_it_is.filter(|length| *length != bytes.len()) {
+    if let Some(length) = says_it_is.filter(|length| *length != total) {
+        let _ = std::fs::remove_file(&partial);
         return Err(WinAppMigratorError::Network(t!(
             "core-runtime-download-cut-short",
             url = url,
-            came = bytes.len(),
+            came = total,
             expected = length
         )));
     }
-    std::fs::write(dest, &bytes).map_err(|error| WinAppMigratorError::io(dest, error))?;
+    if let Err(error) = std::fs::rename(&partial, dest) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(WinAppMigratorError::io(dest, error));
+    }
     Ok(())
 }
 
@@ -655,7 +719,12 @@ fn run_winget(winget_id: &str, architecture: &AppArchitecture) -> PrerequisiteIn
 fn classify_winget_exit_code(code: Option<i32>, winget_id: &str) -> PrerequisiteInstallOutcome {
     match code {
         Some(0) => PrerequisiteInstallOutcome::Installed,
-        Some(WINGET_UPDATE_NOT_APPLICABLE) => PrerequisiteInstallOutcome::AlreadyPresent,
+        Some(WINGET_INSTALL_REBOOT_REQUIRED | ERROR_SUCCESS_REBOOT_REQUIRED) => {
+            PrerequisiteInstallOutcome::InstalledNeedsReboot
+        }
+        Some(WINGET_UPDATE_NOT_APPLICABLE | WINGET_INSTALL_DOWNGRADE) => {
+            PrerequisiteInstallOutcome::AlreadyPresent
+        }
         Some(code) => PrerequisiteInstallOutcome::Failed(t!(
             "core-runtime-winget-failed",
             id = winget_id,
@@ -1021,6 +1090,18 @@ mod tests {
         assert_eq!(
             classify_winget_exit_code(Some(WINGET_UPDATE_NOT_APPLICABLE), id),
             PrerequisiteInstallOutcome::AlreadyPresent
+        );
+        assert_eq!(
+            classify_winget_exit_code(Some(WINGET_INSTALL_DOWNGRADE), id),
+            PrerequisiteInstallOutcome::AlreadyPresent
+        );
+        assert_eq!(
+            classify_winget_exit_code(Some(WINGET_INSTALL_REBOOT_REQUIRED), id),
+            PrerequisiteInstallOutcome::InstalledNeedsReboot
+        );
+        assert_eq!(
+            classify_winget_exit_code(Some(3010), id),
+            PrerequisiteInstallOutcome::InstalledNeedsReboot
         );
         let no_installer = 0x8A15_0010_u32.cast_signed();
         assert!(matches!(

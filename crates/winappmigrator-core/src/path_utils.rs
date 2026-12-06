@@ -36,11 +36,13 @@ Translate([Security.Principal.SecurityIdentifier]).Value } }; \
 /// What a tool may take from this process's environment, none of which can load code or say where
 /// Windows is. Where Windows and its folders are is set separately, from the registry.
 const TOOL_ENVIRONMENT: &[&str] = &["COMPUTERNAME", "USERDOMAIN", "USERNAME"];
-/// What a program can be told it runs on. Windows sets this for each program, by how it runs, so what
-/// this was given is passed on, as long as it is one of them. An installer picks what to install by it.
-const PROCESSOR_NAMES: [&str; 3] = ["AMD64", "ARM64", "x86"];
-/// What this is built as, if it was told something else.
+/// What this executable is built as, never inherited from a user-writable environment variable.
+#[cfg(target_arch = "x86_64")]
 const PROCESSOR_THIS_RUNS_AS: &str = "AMD64";
+#[cfg(target_arch = "aarch64")]
+const PROCESSOR_THIS_RUNS_AS: &str = "ARM64";
+#[cfg(target_arch = "x86")]
+const PROCESSOR_THIS_RUNS_AS: &str = "x86";
 /// Where an account's folders are, which a tool can go by. From what the registry says of that
 /// account when this is elevated, and otherwise, as nothing is at stake, as they were given.
 const ACCOUNT_FOLDER_VARIABLES: [&str; 5] = [
@@ -247,20 +249,11 @@ fn set_tool_environment(command: &mut Command) {
     let powershell_home = system32.join(POWERSHELL_HOME);
     let windows_temp = system_root().join(TEMP_FOLDER);
     command
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
         .env("TEMP", &windows_temp)
         .env("TMP", &windows_temp)
         .env("OS", "Windows_NT")
-        .env(
-            "PROCESSOR_ARCHITECTURE",
-            std::env::var("PROCESSOR_ARCHITECTURE")
-                .ok()
-                .filter(|name| {
-                    PROCESSOR_NAMES
-                        .iter()
-                        .any(|known| name.eq_ignore_ascii_case(known))
-                })
-                .unwrap_or_else(|| PROCESSOR_THIS_RUNS_AS.to_owned()),
-        )
+        .env("PROCESSOR_ARCHITECTURE", PROCESSOR_THIS_RUNS_AS)
         .env("PATHEXT", TOOL_EXTENSIONS)
         .env("PSModulePath", powershell_home.join("Modules"));
     if let Ok(processors) = std::thread::available_parallelism() {
@@ -648,8 +641,38 @@ pub fn sanitize_filename(value: &str) -> String {
 
 /// Names Windows keeps for devices, which no file or folder can have, whatever follows the dot.
 const DEVICE_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    "COM0",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{b9}",
+    "COM\u{b2}",
+    "COM\u{b3}",
+    "LPT0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u{b9}",
+    "LPT\u{b2}",
+    "LPT\u{b3}",
 ];
 /// The most letters a name made by [`readable_file_name`] keeps, so a path built on it stays short.
 const MOST_LETTERS_IN_A_READABLE_NAME: usize = 80;
@@ -715,9 +738,17 @@ pub fn split_command_executable_path(command: &str) -> Option<PathBuf> {
     }
 
     let lower = trimmed.to_ascii_lowercase();
-    if let Some(exe_end) = lower.find(".exe") {
-        let end = exe_end + ".exe".len();
-        return Some(PathBuf::from(trimmed[..end].trim()));
+    let mut search_from = 0;
+    while let Some(offset) = lower[search_from..].find(".exe") {
+        let end = search_from + offset + ".exe".len();
+        let at_boundary = trimmed[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || c == ',');
+        if at_boundary {
+            return Some(PathBuf::from(trimmed[..end].trim()));
+        }
+        search_from = end;
     }
 
     trimmed.split_whitespace().next().map(PathBuf::from)
@@ -747,10 +778,14 @@ pub fn normalize_name_for_match(value: &str) -> String {
 /// what decides where something may go cannot be told apart from it by how it is written.
 pub(crate) fn comparable_path(path: &Path) -> String {
     let mut text = String::new();
+    let mut saw_drive = false;
+    let mut saw_root = false;
+    let mut has_segment = false;
     for component in path.components() {
         match component {
             Component::Prefix(prefix) => match prefix.kind() {
                 Prefix::VerbatimDisk(drive) | Prefix::Disk(drive) => {
+                    saw_drive = true;
                     text.push(char::from(drive));
                     text.push(':');
                 }
@@ -763,20 +798,26 @@ pub(crate) fn comparable_path(path: &Path) -> String {
                 _ => text.push_str(&prefix.as_os_str().to_string_lossy()),
             },
             Component::RootDir => {
+                saw_root = true;
                 if text.is_empty() {
                     text.push('\\');
                 }
             }
             Component::CurDir => {}
             Component::ParentDir | Component::Normal(_) => {
-                if !text.is_empty() && !text.ends_with('\\') {
+                // Keep drive-relative paths (`C:foo`) distinct from rooted paths (`C:\foo`).
+                let need_sep = !text.is_empty()
+                    && !text.ends_with('\\')
+                    && (!saw_drive || saw_root || has_segment);
+                if need_sep {
                     text.push('\\');
                 }
+                has_segment = true;
                 text.push_str(&component.as_os_str().to_string_lossy());
             }
         }
     }
-    text.to_ascii_lowercase()
+    text.to_lowercase()
 }
 
 /// How deep to go where nothing says how deep. Far past anything real, and a walk holds one folder
@@ -931,7 +972,9 @@ pub fn is_on_a_local_disk(path: &Path) -> bool {
 /// than say which of the rest can get there, only a plain drive or a relative path counts as
 /// staying here. What a value holds can start with a quote, or an `@`, as a resource does.
 pub fn is_network_path(text: &str) -> bool {
-    let text = text.trim_start_matches(['"', ' ', '@']);
+    let text = text.trim_start_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '@' | '\u{FEFF}')
+    });
     let is_an_address = text
         .get(..5)
         .is_some_and(|start| start.eq_ignore_ascii_case("file:"));
@@ -1005,9 +1048,8 @@ pub fn strip_prefix_ignore_case(path: &Path, root: &Path) -> Option<PathBuf> {
     let mut remaining = path.components();
     for expected in root.components() {
         let actual = remaining.next()?;
-        if !actual
-            .as_os_str()
-            .eq_ignore_ascii_case(expected.as_os_str())
+        if actual.as_os_str().to_string_lossy().to_lowercase()
+            != expected.as_os_str().to_string_lossy().to_lowercase()
         {
             return None;
         }

@@ -36,7 +36,7 @@ $admins = @('S-1-5-32-544', 'S-1-5-18', \
 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') + \
 @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Ignore | ForEach-Object { $_.SID.Value }); \
 $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; \
-$write = 0x2 -bor 0x4 -bor 0x10 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000; \
+$write = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000; \
 $others = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | \
 Where-Object { $_.AccessControlType -eq 'Allow' -and ([int]$_.FileSystemRights -band $write) -and \
 $admins -notcontains $_.IdentityReference.Value }); \
@@ -54,7 +54,7 @@ const OTHERS_COULD_KEEP_A_NEW_FOLDER_SCRIPT: &str = "$ErrorActionPreference = 'S
 $acl = Get-Acl -LiteralPath $env:WAM_ACL_PATH; \
 $admins = @('S-1-5-32-544', 'S-1-5-18', 'S-1-3-0', \
 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'); \
-$control = 0x40000 -bor 0x80000 -bor 0x10000000; \
+$control = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000; \
 $others = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | \
 Where-Object { $_.AccessControlType -eq 'Allow' -and ([int]$_.FileSystemRights -band $control) -and \
 ([int]$_.InheritanceFlags -band 1) -and $admins -notcontains $_.IdentityReference.Value }); \
@@ -67,7 +67,7 @@ const ONLY_ADMINISTRATORS_MADE_WHAT_IS_INSIDE_SCRIPT: &str = "Import-Module Micr
 $admins = @('S-1-5-32-544', 'S-1-5-18', \
 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464') + \
 @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Ignore | ForEach-Object { $_.SID.Value }); \
-$write = 0x2 -bor 0x4 -bor 0x10 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000; \
+$write = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000; \
 $bad = @(Get-ChildItem -Force -LiteralPath $env:WAM_ACL_PATH | Where-Object { $_.Name -ne 'busy.lock' } | Where-Object { \
 $acl = Get-Acl -LiteralPath $_.FullName; \
 $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; \
@@ -153,7 +153,9 @@ fn query_elevation() -> Option<bool> {
 
 /// The group list shows the process's mandatory label by SID, whatever the language.
 fn groups_show_elevation(groups: &str) -> bool {
-    ELEVATED_LABELS.iter().any(|label| groups.contains(label))
+    ELEVATED_LABELS
+        .iter()
+        .any(|label| groups.contains(&format!(",\"{label}\",")))
 }
 
 /// A folder that elevated code reads from: new, held open so it and the folders above it
@@ -185,7 +187,7 @@ impl ProtectedFolder {
 
     fn protect(temp: TempDir) -> io::Result<Self> {
         let hold = hold_real_folder(temp.path())?;
-        protect_staging_folder(temp.path())?;
+        protect_staging_folder(temp.path(), &hold)?;
         Ok(Self { _hold: hold, temp })
     }
 
@@ -256,7 +258,7 @@ pub fn ensure_protected_folder(folder: &Path) -> io::Result<()> {
         None => return Err(unknown_elevation()),
     }
     let mut is_protected = read_with_folder_pinned(folder, &hold).is_ok();
-    if !is_protected && take_back_what_explorer_gave(folder) {
+    if !is_protected && take_back_what_explorer_gave(folder, &hold) {
         is_protected = read_with_folder_pinned(folder, &hold).is_ok();
     }
     drop(hold);
@@ -277,7 +279,20 @@ pub fn ensure_protected_folder(folder: &Path) -> io::Result<()> {
 /// Undo what File Explorer did to a protected folder when an administrator opened it and chose **Continue**
 /// (issue #3), if that is all that was done: see [`EXPLORER_GRANTS_SCRIPT`]. Each account it added is taken off
 /// the folder and everything in it. True when that happened and the folder is to be checked again.
-fn take_back_what_explorer_gave(folder: &Path) -> bool {
+fn take_back_what_explorer_gave(folder: &Path, hold: &File) -> bool {
+    let Ok(_pin) = pin_held_folder(folder, hold) else {
+        return false;
+    };
+    let has_link = walkdir::WalkDir::new(folder)
+        .follow_links(false)
+        .into_iter()
+        .any(|entry| match entry {
+            Ok(entry) => entry.file_type().is_symlink(),
+            Err(_) => true,
+        });
+    if has_link {
+        return false;
+    }
     let text = folder.to_string_lossy();
     let path = without_verbatim_prefix(&text);
     let Ok(output) = powershell_command(format!(
@@ -304,10 +319,10 @@ fn take_back_what_explorer_gave(folder: &Path) -> bool {
             .arg(path)
             .arg("/remove:g")
             .arg(format!("*{account}"))
-            .args(["/T", "/C", "/Q"])
+            .args(["/T", "/C", "/Q", "/L"])
             .output()
             .is_ok_and(|output| output.status.success())
-    })
+    }) && hold.metadata().is_ok_and(|meta| meta.is_dir())
 }
 
 /// A local or domain account's SID, as `S-1-5-21-...`: never a group such as Users or Everyone.
@@ -324,7 +339,7 @@ fn is_account_sid(text: &str) -> bool {
 /// taken up by a later run, with whatever stopped this one still in it.
 fn protect_new_folder(folder: &Path) -> io::Result<()> {
     let hold = hold_real_folder(folder)?;
-    let protected = protect_staging_folder(folder);
+    let protected = protect_staging_folder(folder, &hold);
     drop(hold);
     if protected.is_err() {
         let _ = fs::remove_dir_all(folder);
@@ -468,12 +483,14 @@ fn read_with_folder_pinned(folder: &Path, hold: &File) -> io::Result<()> {
 /// not otherwise open it to find out it needs elevation. It stays theirs to read and not to
 /// change, and the folder stays closed to them. Without elevation there is nothing to add.
 pub fn allow_users_to_start(file: &Path) -> io::Result<()> {
-    if !is_elevated() {
-        return Ok(());
+    match elevation() {
+        Some(true) => {}
+        Some(false) => return Ok(()),
+        None => return Err(unknown_elevation()),
     }
     let output = hidden_command("icacls")
         .arg(file)
-        .args(["/grant", USERS_MAY_START_GRANT])
+        .args(["/grant", USERS_MAY_START_GRANT, "/L"])
         .output()?;
     if output.status.success() {
         return Ok(());
@@ -504,14 +521,23 @@ fn what_a_tool_said(output: &std::process::Output) -> String {
 /// Without elevation there is no boundary to protect, and this process could not read
 /// the folder afterward, so development builds and tests leave it alone. Not knowing
 /// is a failure: a process that was never asked to be fooled about this cannot tell.
-fn protect_staging_folder(folder: &Path) -> io::Result<()> {
+fn protect_staging_folder(folder: &Path, hold: &File) -> io::Result<()> {
     match elevation() {
         Some(true) => {
+            let pin = pin_held_folder(folder, hold)?;
             reset_to_what_it_inherits(folder)?;
             take_ownership_for_administrators(folder)?;
             restrict_to_administrators(folder)?;
             confirm_administrators_only(folder)?;
-            refuse_anything_already_inside(folder)
+            refuse_anything_already_inside(folder)?;
+            if !hold.metadata()?.is_dir() {
+                return Err(io::Error::other(t!(
+                    "core-privilege-became-a-link-in-use",
+                    path = folder.display().to_string()
+                )));
+            }
+            drop(pin);
+            Ok(())
         }
         Some(false) => Ok(()),
         None => Err(unknown_elevation()),
@@ -522,7 +548,11 @@ fn protect_staging_folder(folder: &Path) -> io::Result<()> {
 /// above holds them in an older form. They can name the signed-in user, and cutting off
 /// inheritance leaves them in place. Resetting marks all of them as inherited.
 fn reset_arguments(folder: &Path) -> Vec<OsString> {
-    vec![folder.as_os_str().to_owned(), OsString::from("/reset")]
+    vec![
+        folder.as_os_str().to_owned(),
+        OsString::from("/reset"),
+        OsString::from("/L"),
+    ]
 }
 
 /// The owner of a folder can always change its permissions, so the owner has to be
@@ -532,6 +562,7 @@ fn administrators_owner_arguments(folder: &Path) -> Vec<OsString> {
         folder.as_os_str().to_owned(),
         OsString::from("/setowner"),
         OsString::from(ADMINISTRATORS_SID),
+        OsString::from("/L"),
     ]
 }
 
@@ -543,6 +574,7 @@ fn administrators_only_arguments(folder: &Path) -> Vec<OsString> {
         OsString::from("/grant:r"),
     ];
     arguments.extend(ADMINISTRATORS_ONLY_GRANTS.map(OsString::from));
+    arguments.push(OsString::from("/L"));
     arguments
 }
 
@@ -617,11 +649,15 @@ fn sddl_is_administrators_only(sddl: &str) -> bool {
 /// The folder was empty when it was created. Anything there now arrived in the moment
 /// before the permissions changed, and its own permissions may still be open.
 fn refuse_anything_already_inside(folder: &Path) -> io::Result<()> {
-    if fs::read_dir(folder)?.next().is_some() {
-        return Err(io::Error::other(t!(
-            "core-privilege-written-to-first",
-            path = folder.display().to_string()
-        )));
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let is_pin = entry.file_name().to_str().is_some_and(is_pin_file_name);
+        if !is_pin {
+            return Err(io::Error::other(t!(
+                "core-privilege-written-to-first",
+                path = folder.display().to_string()
+            )));
+        }
     }
     Ok(())
 }
@@ -647,8 +683,10 @@ pub fn owner_of(path: &Path) -> Option<String> {
 /// lets anyone edit one by default. Without elevation there is no one to be fooled, since this reads
 /// only what its own account can.
 pub fn only_administrators_can_change(path: &Path) -> bool {
-    if !is_elevated() {
-        return true;
+    match elevation() {
+        Some(true) => {}
+        Some(false) => return true,
+        None => return false,
     }
     let text = path.to_string_lossy();
     powershell_command(format!(
@@ -684,11 +722,9 @@ pub fn destination_requires_admin(destination: &Path) -> bool {
 }
 
 fn path_under_any_env(path: &Path, env_vars: &[&str]) -> bool {
-    let lower = path.to_string_lossy().to_ascii_lowercase();
     env_vars.iter().any(|env_var| {
         machine_variable(env_var)
-            .map(|value| lower.starts_with(&value.to_ascii_lowercase()))
-            .unwrap_or(false)
+            .is_some_and(|value| crate::path_utils::path_is_within(path, Path::new(&value)))
     })
 }
 
@@ -703,8 +739,10 @@ pub fn tool_temp_root_in(state_root: &Path) -> PathBuf {
 /// a folder only administrators can write to, which goes when it has finished. Without elevation there
 /// is nothing to protect, and `TEMP` is left as it was given.
 pub(crate) fn protected_temp_for_a_tool() -> io::Result<Option<ProtectedFolder>> {
-    if !is_elevated() {
-        return Ok(None);
+    match elevation() {
+        Some(true) => {}
+        Some(false) => return Ok(None),
+        None => return Err(unknown_elevation()),
     }
     let root = machine_state_root()
         .ok_or_else(|| io::Error::other(t!("core-privilege-no-program-data")))?;
@@ -795,13 +833,18 @@ pub(crate) mod tests {
         assert!(!groups_show_elevation(medium));
         assert!(groups_show_elevation(high));
         assert!(groups_show_elevation(system));
+        let spoofed_name =
+            r#""DOMAIN\Group S-1-16-12288 Admins","Group","S-1-5-21-1-2-3-513","Mandatory group""#;
+        let spoofed_prefix = r#""Mandatory Label\Other","Label","S-1-16-122889","""#;
+        assert!(!groups_show_elevation(spoofed_name));
+        assert!(!groups_show_elevation(spoofed_prefix));
     }
 
     #[test]
     fn the_reset_arguments_name_the_folder() {
         assert_eq!(
             reset_arguments(Path::new(r"D:\Stage Here")),
-            [r"D:\Stage Here", "/reset"].map(OsString::from)
+            [r"D:\Stage Here", "/reset", "/L"].map(OsString::from)
         );
     }
 
@@ -809,7 +852,7 @@ pub(crate) mod tests {
     fn the_owner_arguments_name_administrators() {
         assert_eq!(
             administrators_owner_arguments(Path::new(r"D:\Stage Here")),
-            [r"D:\Stage Here", "/setowner", "*S-1-5-32-544"].map(OsString::from)
+            [r"D:\Stage Here", "/setowner", "*S-1-5-32-544", "/L"].map(OsString::from)
         );
     }
 
@@ -823,6 +866,7 @@ pub(crate) mod tests {
                 "/grant:r",
                 "*S-1-5-32-544:(OI)(CI)F",
                 "*S-1-5-18:(OI)(CI)F",
+                "/L",
             ]
             .map(OsString::from)
         );

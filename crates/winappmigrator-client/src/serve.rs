@@ -20,6 +20,10 @@ type Refusal = (FailureKind, String);
 /// How much of a message a page of a listing may take, well inside what the link carries, since what
 /// a name takes depends on its letters as much as on how many there are.
 const MAX_LISTED_BYTES: usize = 512 * 1024;
+/// Most entries collected from a single folder (matches the builder's 250,000-entry ceiling).
+const MAX_LIST_ENTRIES: usize = 125 * MAX_LISTED;
+/// Most verified parent folders cached in memory at once on the 32-bit client.
+const MAX_CHECKED: usize = 16_384;
 
 /// The hives of `System32\config` that hold this PC's passwords and secrets. A build never needs them,
 /// so no builder is given them, with each file Windows keeps beside one for its log or a backup.
@@ -112,6 +116,9 @@ fn list(
         // On Windows this describes the entry itself, without following a link.
         if let Ok(metadata) = item.metadata() {
             entries.push(entry_of(name, &metadata));
+            if entries.len() >= MAX_LIST_ENTRIES {
+                break;
+            }
         }
     }
     entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
@@ -187,18 +194,25 @@ fn locate(
     let last = names.len().saturating_sub(1);
     for (index, name) in names.iter().enumerate() {
         full.push(name);
-        if index == last || checked.contains(&full) {
+        if index == last {
+            continue;
+        }
+        let cache_key = PathBuf::from(full.to_string_lossy().to_lowercase());
+        if checked.contains(&cache_key) {
             continue;
         }
         match fs::symlink_metadata(&full) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() => {
                 return Err((
                     FailureKind::Refused,
                     "the way there goes through a link".to_owned(),
                 ));
             }
             Ok(_) => {
-                checked.insert(full.clone());
+                if checked.len() >= MAX_CHECKED {
+                    checked.clear();
+                }
+                checked.insert(cache_key);
             }
             Err(error) => return Err(failure(&error)),
         }
@@ -206,29 +220,50 @@ fn locate(
     Ok(full)
 }
 
-/// Whether a path is one of [`SECRET_HIVES`] in Windows' `System32\config`, or below it, as its log, a
-/// backup in `RegBack`, or anything else named for it. The first name is the Windows folder, whatever it
-/// is called.
+/// Whether a path is one of [`SECRET_HIVES`] in Windows' `System32\config` (including under
+/// `Windows.old\Windows\...`) or legacy `Windows\repair`, as its log, TxR/CLFS file, 8.3 short
+/// name, or backup in `RegBack`.
 fn is_secret_hive(names: &[&str]) -> bool {
-    names.len() > 3
-        && names[1].eq_ignore_ascii_case("System32")
-        && names[2].eq_ignore_ascii_case("config")
-        && names[3..].iter().any(|name| {
+    let tail_has_secret = |tail: &[&str]| {
+        tail.iter().any(|name| {
+            // Refuse 8.3 short names (e.g. `SAM~1.LOG`, `SECURI~1.LOG`) inside hive folders.
+            if name.contains('~') {
+                return true;
+            }
+            // Split on `.` and `{` so TxR logs like `SAM{<guid>}.TM.blf` are caught too.
             let stem = name
-                .split('.')
+                .split(['.', '{'])
                 .next()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             SECRET_HIVES.contains(&stem.as_str())
         })
+    };
+    let under_system32_config = names.windows(2).enumerate().any(|(idx, pair)| {
+        idx >= 1
+            && pair[0].eq_ignore_ascii_case("System32")
+            && pair[1].eq_ignore_ascii_case("config")
+            && tail_has_secret(&names[idx + 2..])
+    });
+    let under_repair = names.windows(2).enumerate().any(|(idx, pair)| {
+        (pair[0].eq_ignore_ascii_case("Windows") || pair[0].eq_ignore_ascii_case("WINNT"))
+            && pair[1].eq_ignore_ascii_case("repair")
+            && tail_has_secret(&names[idx + 2..])
+    });
+    under_system32_config || under_repair
 }
 
 fn not_a_link(full: &Path) -> std::result::Result<(), Refusal> {
     match fs::symlink_metadata(full) {
-        Ok(metadata) if metadata.file_type().is_symlink() => Err((
-            FailureKind::Refused,
-            "that is a link, which is never followed".to_owned(),
-        )),
+        Ok(metadata)
+            if metadata.file_type().is_symlink()
+                || (!metadata.file_type().is_file() && !metadata.file_type().is_dir()) =>
+        {
+            Err((
+                FailureKind::Refused,
+                "that is a link, which is never followed".to_owned(),
+            ))
+        }
         Ok(_) => Ok(()),
         Err(error) => Err(failure(&error)),
     }
@@ -477,6 +512,13 @@ mod tests {
             r"Windows\System32\config\SECURITY",
             r"Windows\System32\config\RegBack\SECURITY",
             r"WINNT\System32\config\SAM.sav",
+            r"Windows\System32\config\SAM{12345678-1234-1234-1234-1234567890ab}.TM.blf",
+            r"Windows\System32\config\SECURITY{12345678-1234-1234-1234-1234567890ab}.TMContainer00000000000000000001.regtrans-ms",
+            r"Windows\System32\config\SAM~1.LOG",
+            r"Windows\System32\config\SECURI~1.LOG",
+            r"Windows.old\Windows\System32\config\SAM",
+            r"Windows\repair\SAM",
+            r"Windows.old\Windows\repair\SECURITY",
         ] {
             let (response, _) = answer(
                 Request::Read {

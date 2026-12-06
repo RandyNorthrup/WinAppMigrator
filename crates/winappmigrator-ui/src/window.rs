@@ -30,8 +30,25 @@ const MOST_SETTING_BYTES: u64 = 16;
 /// characters, but nobody types that, and a folder past this is just not remembered.
 const MOST_FOLDER_BYTES: u64 = 4096;
 
+fn is_local_settings_base(path: &Path) -> bool {
+    let mut components = path.components();
+    let Some(std::path::Component::Prefix(prefix)) = components.next() else {
+        return false;
+    };
+    if !matches!(prefix.kind(), std::path::Prefix::Disk(_)) {
+        return false;
+    }
+    if !matches!(components.next(), Some(std::path::Component::RootDir)) {
+        return false;
+    }
+    components.all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
 fn settings_file(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    if !is_local_settings_base(&base) {
+        return None;
+    }
     Some(base.join(SETTINGS_DIR).join(name))
 }
 

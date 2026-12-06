@@ -4,9 +4,38 @@
 
 /// Names Windows opens as a device, whatever follows a dot after them.
 const DEVICE_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "conin$", "conout$", "com1", "com2", "com3", "com4", "com5",
-    "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    "conin$",
+    "conout$",
+    "com0",
+    "com1",
+    "com2",
+    "com3",
+    "com4",
+    "com5",
+    "com6",
+    "com7",
+    "com8",
+    "com9",
+    "com\u{b9}",
+    "com\u{b2}",
+    "com\u{b3}",
+    "lpt0",
+    "lpt1",
+    "lpt2",
+    "lpt3",
+    "lpt4",
+    "lpt5",
+    "lpt6",
+    "lpt7",
+    "lpt8",
     "lpt9",
+    "lpt\u{b9}",
+    "lpt\u{b2}",
+    "lpt\u{b3}",
 ];
 /// The longest a name on NTFS can be.
 const MAX_NAME_CHARS: usize = 255;
@@ -31,7 +60,7 @@ pub fn names_of(path: &str) -> Option<Vec<&str>> {
 /// `.`, `..`, a stream, a device, a second separator, or what Windows drops from the end of a name.
 pub fn is_ordinary_name(name: &str) -> bool {
     if name.is_empty()
-        || name.chars().count() > MAX_NAME_CHARS
+        || name.encode_utf16().count() > MAX_NAME_CHARS
         || name.ends_with(['.', ' '])
         || name.chars().any(|character| {
             matches!(
@@ -81,6 +110,10 @@ mod tests {
             r"a\NUL",
             r"a\nul.txt",
             r"a\COM1.log",
+            r"a\COM0",
+            r"a\LPT0.txt",
+            "a\\COM\u{b9}",
+            "a\\LPT\u{b3}.log",
             r"a\b.",
             r"a\b ",
             "a\u{0}b",
@@ -90,5 +123,6 @@ mod tests {
         }
         assert_eq!(names_of(&"a\\".repeat(20_000)), None);
         assert!(!is_ordinary_name(&"x".repeat(256)));
+        assert!(!is_ordinary_name(&"😀".repeat(128)));
     }
 }

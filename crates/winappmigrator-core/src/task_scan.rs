@@ -49,8 +49,16 @@ const THIS_PC_AUTHORITY: &str = ".";
 
 /// The XML of a scheduled task on this PC, or `None` if there is no such task.
 pub(crate) fn live_task_xml(task_path: &str, task_name: &str) -> std::io::Result<Option<String>> {
+    // Filter with exact `-ieq` comparison so PowerShell wildcard characters (`[`, `]`, `*`, `?`)
+    // in a task name or folder can never bypass existing-task detection.
     let script = format!(
-        "{POWERSHELL_UTF8_OUTPUT}{POWERSHELL_IMPORT_TASKS}$task = Get-ScheduledTask -TaskName '{name}' -TaskPath '{path}' -ErrorAction SilentlyContinue; if ($null -eq $task) {{ exit 2 }}; Export-ScheduledTask -TaskName '{name}' -TaskPath '{path}'",
+        "{POWERSHELL_UTF8_OUTPUT}{POWERSHELL_IMPORT_TASKS}\
+         $name = '{name}'; $path = '{path}'; \
+         $task = Get-ScheduledTask -ErrorAction SilentlyContinue | \
+           Where-Object {{ $_.TaskName -ieq $name -and $_.TaskPath -ieq $path }} | \
+           Select-Object -First 1; \
+         if ($null -eq $task) {{ exit 2 }}; \
+         Export-ScheduledTask -InputObject $task",
         name = escape_powershell_single(task_name),
         path = escape_powershell_single(task_path),
     );

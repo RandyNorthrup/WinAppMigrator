@@ -2106,7 +2106,9 @@ fn remove_record_of_install(folder: &Path) -> Option<PathBuf> {
         if crate::restore_policy::paths_equal(&path, &running) {
             continue;
         }
-        let removed = if path.is_dir() {
+        let is_real_dir = fs::symlink_metadata(&path)
+            .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink());
+        let removed = if is_real_dir {
             fs::remove_dir_all(&path)
         } else {
             fs::remove_file(&path)
@@ -2131,12 +2133,12 @@ fn self_removal_command_line(folder: &Path, windows_dir: &Path) -> Option<String
     let ping = ping.to_string_lossy();
     if [folder.as_ref(), ping.as_ref()]
         .iter()
-        .any(|text| text.contains(['%', '"', '^', '\n', '\r']))
+        .any(|text| text.contains(['%', '!', '"', '^', '&', '|', '<', '>', '\n', '\r', '\0']))
     {
         return None;
     }
     Some(format!(
-        "/D /S /C \"for /L %i in (1,1,{SELF_REMOVAL_TRIES}) do @(rd /s /q \"{folder}\" 2>nul & \
+        "/D /V:OFF /E:ON /S /C \"for /L %i in (1,1,{SELF_REMOVAL_TRIES}) do @(rd /s /q \"{folder}\" 2>nul & \
          if exist \"{folder}\" (\"{ping}\" -n 2 127.0.0.1 >nul) else (exit /b 0))\""
     ))
 }
@@ -2918,12 +2920,15 @@ mod tests {
             Path::new(r"C:\Windows"),
         )
         .ok_or("it should be allowed")?;
-        assert!(line.starts_with("/D /S /C "), "{line}");
+        assert!(line.starts_with("/D /V:OFF /E:ON /S /C "), "{line}");
         assert!(line.contains(r#"rd /s /q "C:\ProgramData\WinAppMigrator\installs\wam-abc""#));
         assert!(line.contains(r#""C:\Windows\System32\ping.exe""#));
         for bad in [
             r"C:\Program%TEMP%Data\wam-abc",
+            r"C:\Program!TEMP!Data\wam-abc",
             "C:\\ProgramData\\wam\"&calc&\"",
+            "C:\\ProgramData\\wam&calc",
+            "C:\\ProgramData\\wam|calc",
             "C:\\ProgramData\\wam^",
         ] {
             assert!(

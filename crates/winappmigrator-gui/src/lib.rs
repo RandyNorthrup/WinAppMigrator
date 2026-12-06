@@ -1589,7 +1589,17 @@ fn installer_stub() -> Option<InstallerStub> {
 /// Older versions extracted the stub to `%TEMP%\winappmigrator-stub-<pid>`. Current
 /// versions write it straight to the installer, so anything left there is stale.
 fn sweep_legacy_stub_temp_dirs() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+    let temp = if winappmigrator_core::privilege::is_elevated() {
+        winappmigrator_core::path_utils::system_root().join("Temp")
+    } else {
+        std::env::temp_dir()
+    };
+    if winappmigrator_core::path_utils::is_network_path(&temp.to_string_lossy())
+        || winappmigrator_core::file_discovery::first_link_to(&temp).is_some()
+    {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&temp) else {
         return;
     };
     for entry in entries.flatten() {
@@ -1598,7 +1608,9 @@ fn sweep_legacy_stub_temp_dirs() {
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("winappmigrator-stub-"));
-        if is_legacy && path.is_dir() {
+        let is_real_dir = std::fs::symlink_metadata(&path)
+            .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink());
+        if is_legacy && is_real_dir {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
