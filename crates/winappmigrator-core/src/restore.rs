@@ -1916,21 +1916,22 @@ impl Run<'_, '_> {
                         &mut self.errors,
                     );
                 }
+                PrerequisiteInstallOutcome::AlreadyPresent => {
+                    self.note_prerequisite_skipped(prerequisite);
+                    self.changes.prerequisites.push(t!(
+                        "core-restore-prerequisite-present",
+                        name = &prerequisite.name
+                    ));
+                    confirm_prerequisite(
+                        prerequisite,
+                        &spec,
+                        false,
+                        &mut self.warnings,
+                        &mut self.errors,
+                    );
+                }
                 PrerequisiteInstallOutcome::Skipped(reason) => {
-                    let noted = self.journal.as_mut().map(|journal| {
-                        journal.note(Change::PrerequisiteSkipped {
-                            name: prerequisite.name.clone(),
-                        })
-                    });
-                    if let Some(Err(error)) = noted {
-                        self.errors.push(Warning::localized(
-                            "journal_write_failed",
-                            "core-warning-restore-skipped-not-recorded",
-                            WarningSeverity::Error,
-                            vec![("error", error.to_string().into())],
-                            None,
-                        ));
-                    }
+                    self.note_prerequisite_skipped(prerequisite);
                     self.warnings.push(Warning::localized(
                         "prerequisite_skipped",
                         "core-warning-restore-prerequisite-skipped",
@@ -1969,6 +1970,23 @@ impl Run<'_, '_> {
             self.errors.push(Warning::localized(
                 "journal_write_failed",
                 "core-warning-restore-runtime-not-recorded",
+                WarningSeverity::Error,
+                vec![("error", error.to_string().into())],
+                None,
+            ));
+        }
+    }
+
+    fn note_prerequisite_skipped(&mut self, prerequisite: &RuntimePrerequisite) {
+        let noted = self.journal.as_mut().map(|journal| {
+            journal.note(Change::PrerequisiteSkipped {
+                name: prerequisite.name.clone(),
+            })
+        });
+        if let Some(Err(error)) = noted {
+            self.errors.push(Warning::localized(
+                "journal_write_failed",
+                "core-warning-restore-skipped-not-recorded",
                 WarningSeverity::Error,
                 vec![("error", error.to_string().into())],
                 None,

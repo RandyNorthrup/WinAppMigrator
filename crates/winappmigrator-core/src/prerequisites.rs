@@ -40,6 +40,10 @@ use crate::privilege::{
 };
 
 const WINGET_EXE: &str = "winget.exe";
+/// `APPINSTALLER_CLI_ERROR_UPDATE_NOT_APPLICABLE` (`0x8A15002B`, `-1978335189`).
+/// `winget install` exits with this when the package is already present and no
+/// applicable upgrade is available.
+const WINGET_UPDATE_NOT_APPLICABLE: i32 = 0x8A15_002B_u32.cast_signed();
 const WINDOWS_APPS_FOLDER: &str = "WindowsApps";
 const DISM_EXE: &str = "dism";
 /// Where the package keeps prerequisite payloads, and the only place one can be run from.
@@ -84,6 +88,7 @@ pub struct PrerequisiteSpec {
 pub enum PrerequisiteInstallOutcome {
     Installed,
     InstalledNeedsReboot,
+    AlreadyPresent,
     Skipped(String),
     Failed(String),
 }
@@ -633,16 +638,7 @@ fn run_winget(winget_id: &str, architecture: &AppArchitecture) -> PrerequisiteIn
         build,
     ]);
     match wait_with_timeout(command, INSTALL_TIMEOUT) {
-        WaitOutcome::Exited(Some(0)) => PrerequisiteInstallOutcome::Installed,
-        WaitOutcome::Exited(Some(code)) => PrerequisiteInstallOutcome::Failed(t!(
-            "core-runtime-winget-failed",
-            id = winget_id,
-            code = code.to_string()
-        )),
-        WaitOutcome::Exited(None) => PrerequisiteInstallOutcome::Failed(t!(
-            "core-runtime-winget-failed-no-code",
-            id = winget_id
-        )),
+        WaitOutcome::Exited(code) => classify_winget_exit_code(code, winget_id),
         WaitOutcome::TimedOut => {
             PrerequisiteInstallOutcome::Failed(t!("core-runtime-winget-timed-out", id = winget_id))
         }
@@ -650,6 +646,24 @@ fn run_winget(winget_id: &str, architecture: &AppArchitecture) -> PrerequisiteIn
             "core-runtime-winget-not-started",
             id = winget_id,
             error = error.to_string()
+        )),
+    }
+}
+
+/// A package winget already sees with no applicable upgrade is satisfied; every other
+/// non-zero exit code stays a failure.
+fn classify_winget_exit_code(code: Option<i32>, winget_id: &str) -> PrerequisiteInstallOutcome {
+    match code {
+        Some(0) => PrerequisiteInstallOutcome::Installed,
+        Some(WINGET_UPDATE_NOT_APPLICABLE) => PrerequisiteInstallOutcome::AlreadyPresent,
+        Some(code) => PrerequisiteInstallOutcome::Failed(t!(
+            "core-runtime-winget-failed",
+            id = winget_id,
+            code = code.to_string()
+        )),
+        None => PrerequisiteInstallOutcome::Failed(t!(
+            "core-runtime-winget-failed-no-code",
+            id = winget_id
         )),
     }
 }
@@ -994,6 +1008,35 @@ mod tests {
         assert_eq!(winget_architecture(&AppArchitecture::X64), "x64");
         assert_eq!(winget_architecture(&AppArchitecture::Arm64), "arm64");
         assert_eq!(winget_architecture(&AppArchitecture::Unknown), "x64");
+    }
+
+    #[test]
+    fn winget_no_applicable_update_means_already_present() {
+        let id = "Microsoft.VCRedist.2008.x86";
+        assert_eq!(WINGET_UPDATE_NOT_APPLICABLE, -1_978_335_189);
+        assert_eq!(
+            classify_winget_exit_code(Some(0), id),
+            PrerequisiteInstallOutcome::Installed
+        );
+        assert_eq!(
+            classify_winget_exit_code(Some(WINGET_UPDATE_NOT_APPLICABLE), id),
+            PrerequisiteInstallOutcome::AlreadyPresent
+        );
+        let no_installer = 0x8A15_0010_u32.cast_signed();
+        assert!(matches!(
+            classify_winget_exit_code(Some(no_installer), id),
+            PrerequisiteInstallOutcome::Failed(reason)
+                if reason.contains(id) && reason.contains(&no_installer.to_string())
+        ));
+        assert!(matches!(
+            classify_winget_exit_code(Some(1603), id),
+            PrerequisiteInstallOutcome::Failed(reason)
+                if reason.contains(id) && reason.contains("1603")
+        ));
+        assert!(matches!(
+            classify_winget_exit_code(None, id),
+            PrerequisiteInstallOutcome::Failed(reason) if reason.contains(id)
+        ));
     }
 
     #[test]
