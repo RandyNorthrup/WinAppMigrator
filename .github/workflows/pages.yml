@@ -48,6 +48,7 @@ jobs:
     name: Build the website
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       changed: ${{ steps.build.outputs.changed }}
     steps:
@@ -59,7 +60,7 @@ jobs:
           persist-credentials: false
 
       - name: Clone the wiki
-        run: git clone --quiet "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.wiki.git" "${RUNNER_TEMP}/wiki"
+        run: git clone -c core.symlinks=false --quiet "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.wiki.git" "${RUNNER_TEMP}/wiki"
 
       - name: Check the IndexNow key file
         run: test "$(cat "site/${INDEXNOW_KEY}.txt")" = "${INDEXNOW_KEY}"
@@ -130,6 +131,7 @@ jobs:
     # if that setting changes.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: cloudflare-pages
       url: ${{ env.SITE_URL }}

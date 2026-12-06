@@ -7,7 +7,7 @@
 // The browser is given the built files at the site's own address, so every page loads what it would on the live site,
 // from the same origin its Content-Security-Policy allows, and absolute links work.
 import { readFile, readdir } from 'node:fs/promises';
-import { extname, join, normalize, relative, sep } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 
@@ -21,6 +21,7 @@ if (!root || !address) {
   process.exit(2);
 }
 const base = address.replace(/\/+$/, '') + '/';
+const rootDir = resolve(root);
 
 async function pages(folder) {
   const found = [];
@@ -34,10 +35,15 @@ async function pages(folder) {
 
 // GitHub Pages serves "Page" for "Page.html" and "folder/" for "folder/index.html"; so does this.
 async function serve(route) {
-  let path = decodeURIComponent(new URL(route.request().url()).pathname.slice(new URL(base).pathname.length));
+  let path;
+  try {
+    path = decodeURIComponent(new URL(route.request().url()).pathname.slice(new URL(base).pathname.length));
+  } catch {
+    return route.fulfill({ status: 400, body: '' });
+  }
   if (path === '' || path.endsWith('/')) path += 'index.html';
-  const file = normalize(join(root, path));
-  if (!file.startsWith(normalize(root))) return route.fulfill({ status: 403 });
+  const file = resolve(rootDir, path);
+  if (file !== rootDir && !file.startsWith(rootDir + sep)) return route.fulfill({ status: 403 });
   for (const candidate of [file, `${file}.html`]) {
     try {
       const body = await readFile(candidate);

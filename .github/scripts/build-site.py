@@ -127,7 +127,10 @@ def render_markdown(text: str) -> str:
     rendered = CODE_BLOCK.sub('<pre tabindex="0"', rendered)
 
     def diagram(match: re.Match[str]) -> str:
-        return f'<pre class="mermaid">{html.escape(blocks[int(match.group(1))])}</pre>'
+        index = int(match.group(1))
+        if index < 0 or index >= len(blocks):
+            raise BuildError(f"unexpected Mermaid placeholder index: {index}")
+        return f'<pre class="mermaid">{html.escape(blocks[index])}</pre>'
 
     rendered = MERMAID_PARAGRAPH.sub(diagram, rendered)
     if "WAMMERMAIDBLOCK" in rendered:
@@ -311,7 +314,10 @@ def check_links(out: Path, base_url: str) -> list[str]:
                 target = rest if rest and not rest.startswith("#") else "./" + rest
                 base = ""
             elif re.match(r"^[a-z][a-z0-9+.-]*:|^//", target, re.IGNORECASE):
-                if attribute != "href" and not target.startswith(ALLOWED_SOURCES):
+                if attribute == "href":
+                    if not target.lower().startswith(("https://", "http://", "mailto:")):
+                        problems.append(f"{name}: {link} uses a link scheme this site does not allow")
+                elif not target.startswith(ALLOWED_SOURCES):
                     problems.append(f"{name}: {link} is loaded from a host the pages' Content-Security-Policy blocks")
                 continue
             path, _, fragment = target.partition("#")
@@ -410,6 +416,12 @@ SAK_PROMO = """      <aside class="promo-strip" aria-label="From the same develo
 """
 
 
+def read_wiki_text(path: Path) -> str:
+    if path.is_symlink():
+        raise BuildError(f"{path} is a symlink; refusing to read wiki file")
+    return path.read_text(encoding="utf-8")
+
+
 def build(args: argparse.Namespace) -> None:
     root: Path = args.repo_root
     wiki: Path = args.wiki
@@ -417,7 +429,7 @@ def build(args: argparse.Namespace) -> None:
     source = root / "site"
     base_url = args.base_url.rstrip("/")
 
-    if not (wiki / "Home.md").is_file():
+    if (wiki / "Home.md").is_symlink() or not (wiki / "Home.md").is_file():
         raise BuildError(f"{wiki} has no Home.md: is it a clone of the wiki?")
     # Read first: the live sitemap may have been saved where the new site is about to go.
     before = read_sitemap(args.old_sitemap)
@@ -441,8 +453,8 @@ def build(args: argparse.Namespace) -> None:
     shutil.copy2(root / "crates" / "winappmigrator-ui" / "assets" / "winappmigrator.png", out / "icon.png")
     shutil.copy2(root / "crates" / "winappmigrator-ui" / "assets" / "winappmigrator.ico", out / "favicon.ico")
 
-    sidebar = render_markdown((wiki / "_Sidebar.md").read_text(encoding="utf-8"))
-    footer = render_markdown((wiki / "_Footer.md").read_text(encoding="utf-8"))
+    sidebar = render_markdown(read_wiki_text(wiki / "_Sidebar.md"))
+    footer = render_markdown(read_wiki_text(wiki / "_Footer.md"))
     common = {
         "base_url": base_url,
         "version": html.escape(version),
@@ -528,7 +540,8 @@ def build(args: argparse.Namespace) -> None:
     guide: list[tuple[str, str, str, str]] = []
     for page in pages:
         name = page.stem
-        rendered = render_markdown(page.read_text(encoding="utf-8"))
+        markdown = read_wiki_text(page)
+        rendered = render_markdown(markdown)
         heading, description = titled(rendered, page.name)
         title = "WinAppMigrator Documentation" if heading == "WinAppMigrator" else f"{heading} – WinAppMigrator"
         changed = git_date(wiki, page.name) or dt.datetime.now(dt.timezone.utc)
@@ -553,7 +566,7 @@ def build(args: argparse.Namespace) -> None:
         )
         (out / f"{name}.html").write_text(document, encoding="utf-8")
         sitemap[url] = iso(changed)
-        guide.append((heading, url, description, page.read_text(encoding="utf-8")))
+        guide.append((heading, url, description, markdown))
 
     for tag in languages:
         folder = out / tag

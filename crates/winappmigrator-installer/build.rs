@@ -31,11 +31,16 @@ fn main() {
     let manifest = new_manifest("WinAppMigrator.Installer")
         .requested_execution_level(ExecutionLevel::RequireAdministrator);
     if let Err(error) = embed_manifest(manifest) {
-        // Don't fail the build over manifest embedding; the installer still works
-        // (the user can right-click "Run as administrator"), just without the
-        // automatic UAC prompt.
-        println!("cargo:warning=could not embed installer manifest: {error}");
+        fail_in_release(&format!("could not embed installer manifest: {error}"));
     }
+}
+
+fn fail_in_release(message: &str) {
+    if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+        println!("cargo:error={message}");
+        std::process::exit(1);
+    }
+    println!("cargo:warning={message}");
 }
 
 /// Embed the icon and the details Explorer shows for every installer. The publisher
@@ -53,6 +58,8 @@ fn embed_file_details() {
         )
         .set("ProductName", "WinAppMigrator Installer");
     if let Err(error) = resource.compile_for("winappmigrator-installer") {
-        println!("cargo:warning=could not embed the icon and file details: {error}");
+        fail_in_release(&format!(
+            "could not embed the icon and file details: {error}"
+        ));
     }
 }

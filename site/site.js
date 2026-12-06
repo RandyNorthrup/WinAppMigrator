@@ -15,7 +15,12 @@
   fit();
   wide.addEventListener("change", fit);
 
-  if (window.mermaid && document.querySelector("pre.mermaid")) {
+  if (
+    window.mermaid &&
+    typeof window.mermaid.initialize === "function" &&
+    typeof window.mermaid.run === "function" &&
+    document.querySelector("pre.mermaid")
+  ) {
     var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
     window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
     window.mermaid.run({ querySelector: "pre.mermaid" });

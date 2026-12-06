@@ -7,6 +7,9 @@
 param([Parameter(Mandatory)][string]$Folder)
 
 $ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:WAM_ELEVATED_E2E -ne '1') {
+    throw "this installs and uninstalls apps on the machine, so it only runs on GitHub's hosted runner"
+}
 $script:failures = [System.Collections.Generic.List[string]]::new()
 
 function Check([string]$Label, [bool]$Passed, [string]$Detail = '') {

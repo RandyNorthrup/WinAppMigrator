@@ -26,7 +26,7 @@ foreach ($app in $apps) {
     # says this got the right file, however many tries it took.
     for ($try = 1; ; $try++) {
         try {
-            Invoke-WebRequest -Uri $app.url -OutFile $file
+            Invoke-WebRequest -TimeoutSec 120 -Uri $app.url -OutFile $file
             break
         } catch {
             if ($try -ge 6) { throw }

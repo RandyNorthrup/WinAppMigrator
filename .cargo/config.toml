@@ -9,5 +9,35 @@ typecheck = "check --workspace --all-targets --all-features"
 # this it also imports VCRUNTIME140.dll, which could be planted beside it.
 # /BREPRO strips build timestamps from the PE header so repeated release builds
 # produce bit-for-bit identical binaries.
-[target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/BREPRO"]
+# Note: /RELEASE is deliberately omitted so PE OptionalHeader.CheckSum stays 0 and
+# uninstall.exe carved by archive::bare_stub_image stays byte-identical to the stub.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "control-flow-guard",
+  "-C", "link-arg=/BREPRO",
+  "-C", "link-arg=/DYNAMICBASE",
+  "-C", "link-arg=/HIGHENTROPYVA",
+  "-C", "link-arg=/NXCOMPAT",
+  "-C", "link-arg=/CETCOMPAT",
+]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "control-flow-guard",
+  "-C", "link-arg=/BREPRO",
+  "-C", "link-arg=/DYNAMICBASE",
+  "-C", "link-arg=/HIGHENTROPYVA",
+  "-C", "link-arg=/NXCOMPAT",
+]
+
+# Windows 7 SP1 compatibility target for winappmigrator-client. /HIGHENTROPYVA and
+# /CETCOMPAT are x64-only, and Control Flow Guard is omitted until verified on Win7 SP1.
+[target.i686-win7-windows-msvc]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "link-arg=/BREPRO",
+  "-C", "link-arg=/DYNAMICBASE",
+  "-C", "link-arg=/NXCOMPAT",
+]

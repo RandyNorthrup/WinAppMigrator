@@ -17,6 +17,10 @@ fn main() {
     let manifest = new_manifest("WinAppMigrator.Client")
         .requested_execution_level(ExecutionLevel::RequireAdministrator);
     if let Err(error) = embed_manifest(manifest) {
+        if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+            println!("cargo:error=could not embed the client's manifest: {error}");
+            std::process::exit(1);
+        }
         println!("cargo:warning=could not embed the client's manifest: {error}");
     }
 }

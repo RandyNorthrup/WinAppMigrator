@@ -59,7 +59,9 @@ fn embed_file_details() {
         .set("CompanyName", "Randy Northrup")
         .set("LegalCopyright", "Copyright (c) 2026 Randy Northrup");
     if let Err(error) = resource.compile_for("winappmigrator") {
-        println!("cargo:warning=could not embed the icon and file details: {error}");
+        fail_in_release(&format!(
+            "could not embed the icon and file details: {error}"
+        ));
     }
 }
 
@@ -76,11 +78,20 @@ fn embed_app_manifest() {
     let manifest = new_manifest("WinAppMigrator")
         .requested_execution_level(ExecutionLevel::RequireAdministrator);
     if let Err(error) = embed_manifest(manifest) {
-        // Don't fail the build over manifest embedding; the app still runs (the
-        // user can right-click "Run as administrator"), just without the
-        // automatic UAC prompt at launch.
-        println!("cargo:warning=could not embed app manifest: {error}");
+        fail_in_release(&format!("could not embed app manifest: {error}"));
     }
+}
+
+fn is_release_profile() -> bool {
+    std::env::var("PROFILE").is_ok_and(|profile| profile == "release")
+}
+
+fn fail_in_release(message: &str) {
+    if is_release_profile() {
+        println!("cargo:error={message}");
+        std::process::exit(1);
+    }
+    println!("cargo:warning={message}");
 }
 
 /// Stage the installer stub binary for `include_bytes!`.
@@ -88,29 +99,39 @@ fn stage_installer_stub() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
     let staged = out_dir.join("installer_stub.bin");
 
-    let explicit = std::env::var_os("WINAPPMIGRATOR_INSTALLER_STUB").map(PathBuf::from);
+    let explicit = std::env::var_os("WINAPPMIGRATOR_INSTALLER_STUB")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
     let sibling = out_dir
         .ancestors()
         .nth(3) // OUT_DIR = target/<profile>/build/<pkg>/out -> up 3 = target/<profile>
         .map(|profile_dir| profile_dir.join(stub_file_name()));
-    let source = [explicit, sibling]
-        .into_iter()
-        .flatten()
-        .find(|path| path.is_file());
 
     println!("cargo:rerun-if-env-changed=WINAPPMIGRATOR_INSTALLER_STUB");
-    if let Some(path) = source.as_ref() {
+    if let Some(path) = explicit.as_ref() {
+        println!("cargo:rerun-if-changed={}", path.display());
+    } else if let Some(path) = sibling.as_ref() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    let problem = match source.as_ref() {
+    let problem = match explicit.as_ref() {
+        Some(path) if !path.is_file() => {
+            println!(
+                "cargo:error=WINAPPMIGRATOR_INSTALLER_STUB does not point to a file: {}",
+                path.display()
+            );
+            std::process::exit(1);
+        }
         Some(path) => stage(path, &staged).err(),
-        None => Some(format!(
-            "there is no {}. Build it first: cargo build --release -p winappmigrator-installer",
-            stub_file_name()
-        )),
+        None => match sibling.as_ref().filter(|path| path.is_file()) {
+            Some(path) => stage(path, &staged).err(),
+            None => Some(format!(
+                "there is no {}. Build it first: cargo build --release -p winappmigrator-installer",
+                stub_file_name()
+            )),
+        },
     };
     if let Some(problem) = problem {
-        if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+        if is_release_profile() {
             println!("cargo:error=a release of the app has to carry its installer stub: {problem}");
             std::process::exit(1);
         }
@@ -129,7 +150,9 @@ fn stage_installer_stub() {
 fn stage_client() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
     let staged = out_dir.join("client.bin");
-    let explicit = std::env::var_os("WINAPPMIGRATOR_CLIENT").map(PathBuf::from);
+    let explicit = std::env::var_os("WINAPPMIGRATOR_CLIENT")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
     let built = out_dir.ancestors().nth(4).map(|target| {
         target
             .join("win7")
@@ -137,20 +160,28 @@ fn stage_client() {
             .join("release")
             .join("winappmigrator-client.exe")
     });
-    let source = [explicit, built]
-        .into_iter()
-        .flatten()
-        .find(|path| path.is_file());
     println!("cargo:rerun-if-env-changed=WINAPPMIGRATOR_CLIENT");
-    if let Some(path) = source.as_ref() {
+    if let Some(path) = explicit.as_ref() {
+        println!("cargo:rerun-if-changed={}", path.display());
+    } else if let Some(path) = built.as_ref() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    let problem = match source.as_ref() {
+    let problem = match explicit.as_ref() {
+        Some(path) if !path.is_file() => {
+            println!(
+                "cargo:error=WINAPPMIGRATOR_CLIENT does not point to a file: {}",
+                path.display()
+            );
+            std::process::exit(1);
+        }
         Some(path) => stage(path, &staged).err(),
-        None => Some("it has not been built: run scripts/build-client.ps1".to_owned()),
+        None => match built.as_ref().filter(|path| path.is_file()) {
+            Some(path) => stage(path, &staged).err(),
+            None => Some("it has not been built: run scripts/build-client.ps1".to_owned()),
+        },
     };
     if let Some(problem) = problem {
-        if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+        if is_release_profile() {
             println!("cargo:error=a release of the app has to carry its client: {problem}");
             std::process::exit(1);
         }

@@ -14,10 +14,13 @@ jobs:
   windows-quality:
     name: Windows quality gates
     runs-on: windows-latest
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Has to be the version in rust-toolchain.toml, which is what cargo goes by.
       - name: Install Rust toolchain
@@ -121,6 +124,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Has to be the version in rust-toolchain.toml, which is what cargo goes by.
       - name: Install Rust toolchain
@@ -147,6 +152,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Has to be the version in rust-toolchain.toml, which is what cargo goes by.
       - name: Install Rust toolchain
@@ -173,6 +180,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Has to be the version in rust-toolchain.toml, which is what cargo goes by.
       - name: Install Rust toolchain
@@ -199,6 +208,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Has to be the version in rust-toolchain.toml, which is what cargo goes by.
       - name: Install Rust toolchain
@@ -225,6 +236,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Has to be the version in rust-toolchain.toml, which is what cargo goes by.
       - name: Install Rust toolchain
@@ -251,6 +264,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Has to be the version in rust-toolchain.toml, which is what cargo goes by.
       - name: Install Rust toolchain
@@ -283,6 +298,8 @@ jobs:
     needs: move-build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      WAM_ELEVATED_E2E: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -292,6 +309,7 @@ jobs:
       - name: Checkout the script, and none of the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: .github/scripts
 
       - name: Take what the other runner built
@@ -485,7 +503,7 @@ jobs:
         shell: pwsh
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'AxeWindowsCLI-2.4.2.zip'
-          Invoke-WebRequest -Uri 'https://github.com/microsoft/axe-windows/releases/download/v2.4.2/AxeWindowsCLI-2.4.2.zip' -OutFile $zip
+          Invoke-WebRequest -TimeoutSec 120 -Uri 'https://github.com/microsoft/axe-windows/releases/download/v2.4.2/AxeWindowsCLI-2.4.2.zip' -OutFile $zip
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
           if ($hash -ne 'AECA43F41C89B3FFB1DB84011539E609ECD7CB3BADD6E78FADA2ADA327D10A64') { throw "AxeWindowsCLI-2.4.2.zip is not the file it should be: $hash" }
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'axe')
