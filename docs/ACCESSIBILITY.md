@@ -1,12 +1,12 @@
 # Accessibility Conformance Report
 
-**WinAppMigrator 0.7.4**: the app (`WinAppMigrator-v0.7.4.exe`), the installers it builds (with their uninstaller), and
+**WinAppMigrator 0.7.5**: the app (`WinAppMigrator-v0.7.5.exe`), the installers it builds (with their uninstaller), and
 WinAppMigrator Client. The website, <https://winappmigrator.com/>, has its own section at the end.
 
 | | |
 | --- | --- |
 | Standards | [WCAG 2.2](https://www.w3.org/TR/WCAG22/) levels A and AA, applied to software as [WCAG2ICT](https://www.w3.org/TR/wcag2ict-22/) describes; [EN 301 549 v3.2.1](https://www.etsi.org/deliver/etsi_en/301500_301599/301549/03.02.01_60/en_301549v030201p.pdf) chapters 11 (software) and 12 (documentation and support) |
-| Date | November 2026 |
+| Date | December 2026 |
 | How it was evaluated | Self-assessed by the project, with the automated checks below and a review of each criterion. **No third party has evaluated or certified it.** |
 | Contact | [Report an accessibility problem](https://github.com/RandyNorthrup/WinAppMigrator/issues/new?template=accessibility-problem.yml) |
 

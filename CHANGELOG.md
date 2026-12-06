@@ -2,6 +2,68 @@
 
 All notable project changes are tracked here.
 
+## 0.7.5 — 2026-12-05
+
+A security and reliability release. Runtime installs through `winget` no longer fail when the needed runtime is already
+up to date ([#10](https://github.com/RandyNorthrup/WinAppMigrator/issues/10)), and a broad hardening pass tightens the
+network pairing client, privilege and temp-folder handling, disk-image and PE parsing, restore policy checks, secret
+filtering, compiled Windows binary protections, release pipelines, and website security headers. A WinAppMigrator
+Client from 0.7.x still pairs with this release.
+
+### Fixed
+
+- **`winget` reporting that a runtime is already up to date no longer fails the install**
+  ([#10](https://github.com/RandyNorthrup/WinAppMigrator/issues/10)). Exit codes `0x8A15002B`
+  (`APPINSTALLER_CLI_ERROR_UPDATE_NOT_APPLICABLE`) and `0x8A15010E` (a newer version is already installed) are now
+  treated as already present, and `0x8A150109` / `3010` are recorded as installed requiring a restart.
+- **Path matching in text handles non-ASCII casing consistently.** `text_mentions_path` and footprint matching now use
+  Unicode lowercasing matching `comparable_path`, fixing case-insensitive lookups for non-ASCII install paths.
+
+### Security
+
+- **Hardened network discovery, pairing, and client file serving.** Discovery queries reject unknown fields (preventing
+  UDP ping-pong loops), ignore spoofed/multicast/unspecified senders, rate-limit answers, sanitize control and
+  bidi-override characters, cap listed hosts, and stop advertising after lockout. Pairing requires exact six-digit codes
+  in zeroizing buffers, bounds pre-auth frames, drops the poisonable mutex around the code, and enforces a single
+  wall-clock pairing deadline. Client hive filtering now blocks TxR/CLFS logs, 8.3 short names, `Windows.old`, and
+  `repair` hives; caches and directory listings are capped; `safe_folder` ACLs, `RunState::begin`, snapshot GUID checks,
+  and self-deletion commands are tightened; and reserved Windows device names include `COM0`/`LPT0` and superscript
+  variants with UTF-16 length checks.
+- **Tightened privilege, temp-folder, logging, and path checks.** Staging ACL verification includes
+  `FILE_DELETE_CHILD` and open-handle control masks, anchors elevation group checks, fails closed on unknown elevation,
+  passes `/L` to `icacls`, and pins staging/reclaim folders. Elevated temp cleanup uses `Windows\Temp` and skips links
+  and untrusted roots; log paths are validated and opened with `FILE_FLAG_OPEN_REPARSE_POINT`; UI settings require a
+  local drive path; tool subprocesses set `NoDefaultCurrentDirectoryInExePath=1` and compile-time
+  `PROCESSOR_ARCHITECTURE`.
+- **Hardened restore policy, parsers, archive handling, downloads, and secret filtering.** Scheduled-task XML and
+  shortcuts are staged in the admin-only journal folder before atomic rename; `IsolatedCommand`, `ServiceDll`, and
+  `PackageRegistrations` require text value kinds; `\shellnew`, `\shell\...\droptarget`, ODBC driver paths, firewall
+  delimiters/`@\\server\share` references, and scheduled-task path segments are validated; ineligible entries are
+  excluded from `PackageRegistrations`; headless `--target-root` is validated and review errors propagate. Disk-image
+  checks re-verify extensions after canonicalization, strip UTF-8 BOMs, allowlist VHD disk types, and reject duplicate
+  VHDX metadata regions. Live scheduled-task export uses exact `-ieq` matching; Authenticode subject parsing fails
+  closed on duplicate `O=` attributes; prerequisite downloads enforce TLS 1.2+ and stream in 64 KiB chunks with strict
+  byte and wall-clock limits. Embedded reads and stub carving enforce bounds without silent truncation and validate PE
+  optional-header sizes. Secret rules read key files with `read_at_most`, detect PGP private keys, match uppercase and
+  non-text DPAPI blobs, inspect credential-bearing value names regardless of kind, and handle escaped quotes and
+  delimited single quotes in command lines.
+- **Hardened x64 binaries, build scripts, CI/release workflows, and website headers.** Windows x64 builds now enable
+  Control Flow Guard (`-C control-flow-guard`), `/CETCOMPAT`, `/DYNAMICBASE`, `/HIGHENTROPYVA`, and `/NXCOMPAT` alongside
+  `/BREPRO` (keeping `OptionalHeader.CheckSum` at `0` so carved uninstallers stay byte-identical to the stub; Win7 client
+  keeps `/DYNAMICBASE` and `/NXCOMPAT`). Release builds fail on manifest/resource errors or missing explicit stub/client
+  paths. `release.yml` runs a read-only `check` job before building/signing the client, isolates `cargo-about` in its own
+  job, checks the client signature in `sign-client`, anchors Authenticode subject checks, and sets job timeouts. All
+  `ci.yml` checkouts set `persist-credentials: false`, downloads set timeouts, and `check-moved-app.ps1` enforces the
+  throwaway-runner guard. The website build disables wiki git symlinks, rejects symlinked wiki files, allowlists
+  external link schemes, bounds-checks Mermaid placeholders, hardens `scan-site.mjs`, guards `site.js`, and adds
+  HTTP-level CSP, `X-Content-Type-Options: nosniff`, and `Referrer-Policy` headers.
+- **Updated `ws` to `8.23.1` in `.github/cloudflare/package-lock.json`** via npm override (`GHSA-37g9-w4hg-h9qr`).
+
+### Changed
+
+- **Achieved OpenSSF Best Practices Silver badge** and added governance, architecture, assurance, and repeatable-build
+  documentation.
+
 ## 0.7.4 — 2026-11-30
 
 A security release. The link between the app and WinAppMigrator Client on the old PC is hardened, and a library the app
