@@ -2,6 +2,22 @@
 
 All notable project changes are tracked here.
 
+## 0.7.6 — 2026-12-06
+
+A security and maintenance release closing the two elevated path-race gaps previously tracked in `SECURITY.md` and `docs/PLAN.md` while keeping the workspace `unsafe_code` ban intact outside `hardening.rs`. Restore and uninstall folder pinning now operates relative to held directory handles with kernel final-path and link-count verification, installers lock and verify their own live executable image once for both package loading and signature display, WinAppMigrator Client now embeds its icon and version metadata (keeping KnownDLLs-only imports for Windows 7 SP1), `%LOCALAPPDATA%` preference reads and writes harden against reparse points, compatible dependency patches are applied, and security and signing documentation is synced. A WinAppMigrator Client from 0.7.x still pairs with this release.
+
+### Security
+
+- **Handle-relative directory traversal and pinning (`winappmigrator-core`).** Subfolders below a restore or uninstall root and hidden `.wam-pin-` files are now opened relative to the held parent directory handle via `cap-std` (`NtCreateFile` with `RootDirectory`), avoiding re-resolution of ancestor names. Each pin file is verified to be a regular file with `number_of_links() == 1` (`winapi-util`) and a kernel final path (`GetFinalPathNameByHandleW` via `winx`) directly inside the held folder while neither handle permits delete or rename sharing, defeating junction-toggle and random-name copy/hard-link races without adding any `unsafe` code to `winappmigrator-core`.
+- **Verified single-handle locked installer self-open (`winappmigrator-ui`, `winappmigrator-core`, `winappmigrator-installer`).** Added `open_running_executable()` in `crates/winappmigrator-ui/src/hardening.rs` (the sole file allowing `unsafe_code`), using `QueryFullProcessImageNameW`, `FILE_SHARE_READ`, `FILE_FLAG_OPEN_REPARSE_POINT`, and native NT path matching via `GetFinalPathNameByHandleW` to defeat post-UAC rename-and-decoy swaps. Added `EmbeddedPackage::open_from_file` and `has_embedded_self_archive_in_file` so headless and GUI installers open the running image once and verify Authenticode signatures while keeping that exact file locked.
+- **Hardened `%LOCALAPPDATA%` preference I/O (`winappmigrator-ui`).** Preference reads and temporary writes now pass `FILE_FLAG_OPEN_REPARSE_POINT`, verify opened files with `metadata().is_file()`, open scratch files with `share_mode(0)`, and mix per-call randomness into temporary filenames.
+
+### Changed
+
+- **Embedded icon and `VS_VERSION_INFO` in WinAppMigrator Client.** `winappmigrator-client.exe` now carries its product icon and version resource via `winresource` (static `.rsrc` only; zero added runtime DLL imports, preserving Windows 7 SP1 compatibility and KnownDLLs-only loading).
+- **Updated compatible dependencies and dropped `filetime`.** Applied safe semver-compatible `Cargo.lock` updates, replaced deprecated `filetime` calls with standard library `std::fs::File::set_times` (setting restored file timestamps directly on the open handle), and regenerated `THIRD-PARTY-LICENSES.md`.
+- **Synced security and release documentation.** Updated `SECURITY.md`, `docs/PLAN.md`, `docs/ASSURANCE.md`, and `docs/signing.md` to reflect the closed races, the 7-job release workflow, client version metadata, and compiled PE hardening flags.
+
 ## 0.7.5 — 2026-12-05
 
 A security and reliability release. Runtime installs through `winget` no longer fail when the needed runtime is already
