@@ -846,8 +846,8 @@ impl LeftOutFolders {
             matches!(character, '"' | '\'' | ';' | ',' | '\0' | '\r' | '\n')
                 || (followed_by_arguments && matches!(character, ' ' | '\t'))
         };
-        // Both steps swap single bytes for single bytes, as `text_mentions_path` relies on too.
-        let lower = text.to_ascii_lowercase().replace('/', "\\");
+        // Match `comparable_path`'s Unicode lowercasing; `find` always yields char boundaries inside `lower`.
+        let lower = text.to_lowercase().replace('/', "\\");
         self.left_out.iter().any(|folder| {
             let mut from = 0;
             while let Some(found) = lower[from..].find(folder.as_str()) {
@@ -2098,7 +2098,7 @@ mod tests {
         );
         let needle = comparable_path(&PathBuf::from(INSTALL).join("plugins"));
         for row in footprint.items() {
-            let said = format!("{} {}", row.change.title, row.change.detail).to_ascii_lowercase();
+            let said = format!("{} {}", row.change.title, row.change.detail).to_lowercase();
             assert!(!said.contains(&needle), "{said}");
         }
         for variable in &manifest.environment_variables_detected {

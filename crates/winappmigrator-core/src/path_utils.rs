@@ -1089,8 +1089,8 @@ pub fn text_mentions_path(text: &str, path: &Path, followed_by_arguments: bool) 
     if needle.is_empty() {
         return false;
     }
-    // Both steps swap single bytes for single bytes, so `end` stays a char boundary.
-    let lower = text.to_ascii_lowercase().replace('/', "\\");
+    // Match `comparable_path`'s Unicode lowercasing; `find` always yields char boundaries inside `lower`.
+    let lower = text.to_lowercase().replace('/', "\\");
     let mut from = 0;
     while let Some(found) = lower[from..].find(&needle) {
         let end = from + found + needle.len();
@@ -1809,6 +1809,25 @@ mod tests {
         assert!(text_mentions_path(r"C:\App\app.exe --flag", exe, true));
         assert!(text_mentions_path(r"C:\App\app.exe,0", exe, false));
         assert!(!text_mentions_path(r"C:\App\app.exe.config", exe, true));
+
+        let unicode_dir = Path::new(r"C:\Program Files\WAM E2E Über 日本 Café");
+        assert!(text_mentions_path(
+            r"C:\Tools;C:\Program Files\WAM E2E Über 日本 Café\bin",
+            unicode_dir,
+            false
+        ));
+        assert!(text_mentions_path(
+            r"C:\Program Files\WAM E2E ÜBER 日本 CAFÉ",
+            unicode_dir,
+            false
+        ));
+        let unicode_exe =
+            Path::new(r"C:\Program Files\WAM E2E Über 日本 Café\bin\WAM E2E Über 日本 Café.exe");
+        assert!(text_mentions_path(
+            r#""C:\Program Files\WAM E2E über 日本 café\bin\WAM E2E Über 日本 Café.exe" --run"#,
+            unicode_exe,
+            true
+        ));
     }
 
     #[test]
