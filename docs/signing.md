@@ -53,6 +53,8 @@ here does (below):
   having done nothing that loads a DLL. Tried on Windows 7, 32-bit and 64-bit, with Windows' own DLLs
   planted beside it: none were loaded, before the copy or after, through pairing and a whole build.
 - **Every Windows tool it starts gets an environment of Windows' own**, not the person's, as below.
+- **Its icon and `VS_VERSION_INFO` metadata are embedded as static `.rsrc` resources** via `winresource`,
+  adding zero runtime DLL imports while giving Explorer and UAC prompts real product metadata.
 
 The release workflow signs it in a job of its own, which runs nothing from the repository or crates.io,
 as it does the app, then checks its signature and that the app carries it byte for byte. See
@@ -126,18 +128,24 @@ Signing uses [Azure Artifact Signing][signing] with no stored password or certif
   `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` secrets, which identify but do not authenticate. Only the two
   jobs that sign use it.
 
-Any step of a job that can ask GitHub for that token can sign with this certificate, so the release
-workflow keeps everything that runs code from the repository or crates.io out of those jobs:
+Any step of a job that can ask GitHub for that token can sign with this certificate, so the 7-job
+release workflow (`check`, `licenses`, `client`, `sign-client`, `build`, `sign`, `publish`) keeps
+everything that runs code from the repository or crates.io out of the signing jobs:
 
-- **Building** happens in jobs with no secrets and a token that can only read. Build scripts, clippy,
-  the tests, and `cargo-about`, pinned to one version, run there. They hand on the client, then the app,
-  unsigned.
-- **Signing** happens in jobs of their own, in the `release` environment, that run only pinned actions
-  and no checkout. They take the file, sign in to Azure, sign it, and check the signature. The signing
-  action does not restore its tools from GitHub's cache, which a build job could have written.
-- **Publishing** happens in a job outside that environment, so Azure does not accept its token. It
-  checks the app's signature again, records where the downloads were built, and publishes them. It is
-  the only job that can write to the repository, and it runs nothing from it.
+- **Checking and licensing** (`check`, `licenses`) run up front with no secrets and a read-only token:
+  tag/version validation, release-note extraction, `cargo fmt`, `cargo clippy`, tests, and
+  `cargo-about` (pinned to one version) run isolated from the build and signing jobs.
+- **Building** (`client`, `build`) happens in separate jobs with no secrets and a read-only token,
+  producing the unsigned Win7 client first and then the unsigned app carrying the signed client and
+  unsigned stub (and verifying both are embedded byte for byte).
+- **Signing** (`sign-client`, `sign`) happens in jobs of their own, in the `release` environment, that
+  run only pinned actions and no checkout. They take the file, sign in to Azure, sign it, and verify
+  both signature validity and the anchored subject (`^CN=Randy Northrup(,|$)`). The signing action does
+  not restore its tools from GitHub's cache, which a build job could have written.
+- **Publishing** (`publish`) happens in a job outside that environment, so Azure does not accept its
+  token. It checks the app's signature again against the anchored publisher subject, records build
+  provenance attestations, and publishes the release. It is the only job that can write to the
+  repository, and it runs nothing from it.
 
 Cut a release by pushing a `v*` tag of three parts that matches the version in `Cargo.toml`, or the run stops at its
 first check: see [Cutting a release](../CONTRIBUTING.md#cutting-a-release). To retry a run that failed before publishing, start the
@@ -159,6 +167,13 @@ name, so between them the app and the stub also, and the client as [above](#why-
 - resolve imported DLLs from System32 only (`/DEPENDENTLOADFLAG:0x800`), and DLLs loaded at
   runtime likewise (`SetDefaultDllDirectories`, first thing in `main`);
 - link the C runtime statically, removing `VCRUNTIME140.dll` from the search entirely;
+- compile x64 binaries with Control Flow Guard (`-C control-flow-guard`), Intel CET shadow-stack
+  compatibility (`/CETCOMPAT`), `/DYNAMICBASE`, `/HIGHENTROPYVA`, and `/NXCOMPAT` (and `/DYNAMICBASE`
+  + `/NXCOMPAT` on the 32-bit Windows 7 client);
+- open and lock the running installer executable once via `open_running_executable()`
+  (`QueryFullProcessImageNameW` + `FILE_SHARE_READ` + `FILE_FLAG_OPEN_REPARSE_POINT` + native NT path
+  matching via `GetFinalPathNameByHandleW`), preventing a post-UAC rename-and-decoy swap before either
+  package reading or Authenticode signature display;
 - run Windows tools by absolute path, with the Windows directory read from the admin-only
   registry rather than from an environment variable the user controls. winget is not a
   Windows tool. `PATH` only holds a shortcut to it in a folder the user can write to, so the

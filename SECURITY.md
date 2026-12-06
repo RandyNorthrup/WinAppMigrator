@@ -384,7 +384,10 @@ may be able to write to.
   So making what it does wait, which whoever can write to a file can do to a rename, does not let anyone lead
   it somewhere else. An uninstall also checks that the folder still leads where it did during the install.
   Whatever fails any of that is left alone and reported, even if what is at the other end is byte for byte
-  what it would have removed. The hidden file goes in by a path, so see [known gaps](#known-gaps).
+  what it would have removed. Each subfolder below the root and each hidden pin file is opened relative to
+  its held parent directory handle (`NtCreateFile` with `RootDirectory`), and the pin is verified to have
+  a single link and a kernel final path (`GetFinalPathNameByHandleW`) directly inside the held folder; see
+  [known gaps](#known-gaps) for what remains.
 - **Only what it did.** An uninstall, and undoing an install that never finished, delete a file only if it is
   still what the install wrote, and put back a value only if it still holds what the install wrote. They
   remove only the entries added to `Path`, a key or folder only if it is empty, and a service or task only if
@@ -497,35 +500,34 @@ tracks what is planned for them.
 
 - An install location outside a protected folder, such as `D:\Apps`, stays writable by other
   programs on the PC, which can change the installed files afterward. Choose a location under
-  `C:\Program Files` for anything that installs a service or a driver. While one is being installed or
-  undone, [each folder is pinned](#undoing-an-install), and a program running with ordinary rights has one kind
-  of way left past that, which is to win a race. It has to turn an empty folder on the way into a link just as the
-  hidden file goes in, so that it lands elsewhere, then read that file's name, turn the folder back, and
-  put a file of that name there, all before the next check a few microseconds later. An oplock
-  cannot pause the steps it has to beat: on Windows 11 we measured the file going in, and the checks on the
-  folder and the file, none of them waiting, though a rename's source did wait for over 5 seconds.
-  But an oplock on the folder does tell it the moment the file goes in, a program keeping every CPU
-  busy could stretch that gap, and other ways of stalling a file being made, such as a cloud sync provider's,
-  were not tested, so this has not been shown to be impossible. An install stops at the first sign of it, and
-  so does an uninstall for that folder, so a run gives it a few tries at most, and not one for each file. Closing it needs
-  acting through a handle to the folder rather than by a path, which this project's rules on `unsafe` code do
-  not allow. A power cut in that moment leaves an empty hidden `.wam-pin-` file, which does nothing, and
-  goes if the folder it is in does.
+  `C:\Program Files` for anything that installs a service or a driver. While an app is being installed or
+  undone, [each folder is walked and pinned relative to its held parent handle](#undoing-an-install), and
+  every hidden `.wam-pin-` file is checked to have a single link (`GetFileInformationByHandle`) and a kernel
+  final path (`GetFinalPathNameByHandleW`) directly inside that held folder while neither handle permits
+  rename or deletion. If a process with write access converts an empty held folder into a junction at the
+  exact instant the pin is created, NTFS may briefly create and immediately delete-on-close the empty hidden
+  file in the junction target before the kernel-path check detects and refuses it; no install file is
+  written there, and the install stops. A power cut mid-operation leaves an empty hidden `.wam-pin-` file,
+  which does nothing, and goes if the folder it is in does.
 - A file or folder in an install that someone else can write to can be kept open to make an undo fail. It
   is reported and can be tried again, and an install that never finished stops the next install until it
   can be undone. If that cannot ever happen, an administrator removes its folder under
   `%ProgramData%\WinAppMigrator\installs`.
-- A program already running on the PC can rename a running installer and put another file at its
-  path in the moment before the installer opens its own file. The installer then reads that file's
-  package, and shows that file's signature, not the one you approved at the UAC prompt. So read the
-  signature line in the window, not just the UAC prompt. Closing this needs a handle to the running
-  image, which this project's rules on `unsafe` code do not allow.
+- The installer now locks its own live executable image once at startup (`open_running_executable()` using
+  `QueryFullProcessImageNameW`, `FILE_SHARE_READ`, `FILE_FLAG_OPEN_REPARSE_POINT`, and native NT path
+  matching via `GetFinalPathNameByHandleW`) and verifies its package and signature against that same locked
+  file, closing the post-UAC rename-and-decoy race for the installer. Still, read the signature line in the
+  window for unsigned installers. On a source PC, **WinAppMigrator Client** still resolves its own path via
+  `current_exe()` before copying itself into `%ProgramFiles%\WinAppMigrator Client`, leaving a brief window
+  between UAC approval and that copy if run from a folder an untrusted process already controls.
 - A package that may run its own files can also run them as a Microsoft-signed runtime installer's
   neighbor, since that installer loads DLLs from its folder. This adds nothing to what such a package
   can already do with its own files.
-- The app writes the light or dark mode you choose under `%LOCALAPPDATA%`, by a new file renamed into place, and writes nothing
-  if a link is in the way of that folder. A program of that account could turn the folder into a link between that look and
-  the write. The most that can do is put a file holding `dark` or `light` somewhere an administrator can write.
+- The app writes small per-user preferences (theme, language, and last output folder) under `%LOCALAPPDATA%`
+  via a randomized temporary file opened with `create_new`, `share_mode(0)`, and
+  `FILE_FLAG_OPEN_REPARSE_POINT`, renamed into place, and skips writing if any ancestor is a link. A program
+  running as that account could still turn the `%LOCALAPPDATA%\WinAppMigrator` folder itself into a link
+  between the ancestor check and the write.
 
 ## Licensing data
 

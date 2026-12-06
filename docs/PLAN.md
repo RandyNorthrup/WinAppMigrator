@@ -108,6 +108,15 @@ reverse-engineering, footprint discovery, packaging, restore, verification).
   Text size and Animation effects; WCAG 2.2 AA as the aim, with a self-assessed conformance report
   ([ACCESSIBILITY.md](ACCESSIBILITY.md)); the website's key pages in every language. Its plan, requirements, tasks, and
   evidence: [plans/i18n-a11y.md](plans/i18n-a11y.md).
+- **Security hardening & race closures (0.7.5–0.7.6):** Control Flow Guard (`-C control-flow-guard`), `/CETCOMPAT` (x64),
+  `/DYNAMICBASE`, `/HIGHENTROPYVA`, and `/NXCOMPAT`; TLS 1.2+ with bounded streaming downloads; isolated 7-job release
+  workflow (`check`, `licenses`, `client`, `sign-client`, `build`, `sign`, `publish`); embedded icon and
+  `VS_VERSION_INFO` in `winappmigrator-client.exe` (KnownDLLs-only imports preserved); handle-relative directory
+  pinning and traversal with kernel final-path and link-count verification (`cap-std`, `winx`, `winapi-util`, keeping
+  `unsafe_code = "deny"` in `winappmigrator-core`); verified `FILE_SHARE_READ`-locked installer self-open
+  (`open_running_executable()` in `winappmigrator-ui/src/hardening.rs`, closing the post-UAC rename-and-decoy race
+  and eliminating double-open); and `FILE_FLAG_OPEN_REPARSE_POINT` + randomized temp names for `%LOCALAPPDATA%`
+  settings.
 
 ## In progress
 
@@ -144,20 +153,18 @@ From the audit of 2026-11-01. Items are removed from this list as they are fixed
 1. **An unsigned package still cannot be authenticated.** Restore rules limit what a package
    can ask for, but it can run its own files with full rights, and its hashes travel with it.
    Only signing a finished installer proves origin. This is what a self-extracting package is, and no fix is planned.
-2. **Close the two races without lifting the `unsafe` ban,** after `0.5.0`. A program already on the PC can race the link checks
-   in an install location outside a protected folder, and can swap a running installer's file in the moment before it opens it.
-   Each comes from acting by a path, and closing them means acting through a handle: to the folder, relative to it and
-   following no link, and to the running image. Look for a safe crate that does this, such as `cap-std`, before reaching for
-   `unsafe`. [Known gaps](../SECURITY.md#known-gaps) says what each can do until then.
 
-An install location outside a protected folder also stays writable by other programs on the PC after an install, which a person can
-avoid and code cannot: see [Known gaps](../SECURITY.md#known-gaps).
+The two elevated restore/installer races previously tracked here — path-based directory pinning/traversal and the
+installer post-UAC self-open rename race — were closed in `0.7.6`. An install location outside a protected folder
+still stays writable by other programs on the PC after an install, and narrow residual windows (live-PC scan race,
+client pre-copy `current_exe()`, and `%LOCALAPPDATA%` folder swap) remain documented in
+[Known gaps](../SECURITY.md#known-gaps).
 
 ## Roadmap (next 12 months)
 
 What WinAppMigrator intends to work on over the next year:
 
-- **Close remaining path-race security gaps:** Replace path-based directory pinning and self-opening with handle-based operations without relaxing the workspace `unsafe_code` ban (see open issue #2 above).
+- **Harden remaining narrow path-race edges:** Evaluate handle-path verification during live-PC scans and pre-copy self-verification in WinAppMigrator Client without breaking Windows 7 SP1 compatibility or relaxing the workspace `unsafe_code` ban.
 - **Keep dependencies and cryptographic primitives current:** Track `spake2` moving to `curve25519-dalek >= 5.1.0` so the `RUSTSEC-2026-0620` audit ignore can be removed, and continue fixing new advisories promptly.
 - **Broaden real-world Windows app and driver compatibility:** Fix discovery, driver, registry, and uninstall edge cases surfaced by user bug reports and expand the real-app CI matrix as needed.
 - **Maintain WinGet distribution, translations, and accessibility:** Keep the WinGet manifest (`RandyNorthrup.WinAppMigrator`), 24-language catalogs, and WCAG 2.2 AA accessibility conformance current with each release.
