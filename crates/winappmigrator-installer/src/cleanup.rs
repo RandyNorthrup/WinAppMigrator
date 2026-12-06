@@ -38,7 +38,13 @@ const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 /// directory, so only prior leftovers are removed. Best-effort, and anything newer
 /// than [`STALE_AFTER`] is left alone, because it can be another installer's.
 pub fn sweep_stale_extractions(executable: &Path, state_root: Option<&Path>) {
-    sweep_extractions_older_than(executable, state_root, SystemTime::now(), STALE_AFTER);
+    sweep_extractions_older_than_where(
+        executable,
+        state_root,
+        SystemTime::now(),
+        STALE_AFTER,
+        &|root| !is_elevated() || !others_could_keep_a_folder_made_in(root),
+    );
 }
 
 fn safe_temp_dir() -> std::path::PathBuf {
@@ -53,11 +59,14 @@ fn is_safe_local_folder(path: &Path) -> bool {
     !is_network_path(&path.to_string_lossy()) && first_link_to(path).is_none()
 }
 
-fn sweep_extractions_older_than(
+/// [`sweep_stale_extractions`], with clock, age, and root-trust policy passed in so unit tests
+/// can exercise sweeping inside an account's temp folder even when running elevated.
+fn sweep_extractions_older_than_where(
     executable: &Path,
     state_root: Option<&Path>,
     now: SystemTime,
     age: Duration,
+    may_sweep: &dyn Fn(&Path) -> bool,
 ) {
     let mut roots = vec![safe_temp_dir()];
     if let Some(parent) = executable.parent() {
@@ -71,7 +80,7 @@ fn sweep_extractions_older_than(
         if !is_safe_local_folder(root) {
             return;
         }
-        if is_elevated() && !trusted_admin_root && others_could_keep_a_folder_made_in(root) {
+        if !trusted_admin_root && !may_sweep(root) {
             return;
         }
         let Ok(entries) = std::fs::read_dir(root) else {
@@ -288,10 +297,26 @@ mod tests {
         std::fs::create_dir_all(&unrelated)?;
 
         let later = SystemTime::now() + STALE_AFTER + Duration::from_secs(60);
-        sweep_extractions_older_than(&exe, None, later, STALE_AFTER);
+        sweep_extractions_older_than_where(&exe, None, later, STALE_AFTER, &|root| {
+            root == base.path()
+        });
 
         assert!(!stale.exists(), "stale extraction dir should be removed");
         assert!(unrelated.exists(), "unrelated dir must be kept");
+        Ok(())
+    }
+
+    #[test]
+    fn skips_untrusted_roots_during_sweep() -> std::io::Result<()> {
+        let base = tempfile::tempdir()?;
+        let exe = base.path().join("SomeApp_installer.exe");
+        std::fs::write(&exe, b"stub")?;
+        let stale = stale_dir_in(base.path());
+
+        let later = SystemTime::now() + STALE_AFTER + Duration::from_secs(60);
+        sweep_extractions_older_than_where(&exe, None, later, STALE_AFTER, &|_| false);
+
+        assert!(stale.exists(), "untrusted root must not be swept");
         Ok(())
     }
 
@@ -306,7 +331,7 @@ mod tests {
         std::fs::create_dir_all(&other)?;
 
         let later = SystemTime::now() + STALE_AFTER + Duration::from_secs(60);
-        sweep_extractions_older_than(&exe, Some(&state), later, STALE_AFTER);
+        sweep_extractions_older_than_where(&exe, Some(&state), later, STALE_AFTER, &|_| false);
 
         assert!(!left.exists());
         assert!(other.exists());
@@ -325,7 +350,9 @@ mod tests {
         let later = SystemTime::now() + STALE_AFTER + Duration::from_secs(60);
 
         assert!(!is_stale_folder(&held, later, STALE_AFTER));
-        sweep_extractions_older_than(&exe, None, later, STALE_AFTER);
+        sweep_extractions_older_than_where(&exe, None, later, STALE_AFTER, &|root| {
+            root == base.path()
+        });
         assert!(held.join("files").join("x.bin").is_file());
 
         drop(hold);
@@ -363,7 +390,13 @@ mod tests {
 
         let later = SystemTime::now() + STALE_AFTER + Duration::from_secs(60);
         assert!(!is_stale_folder(&link, later, STALE_AFTER));
-        sweep_extractions_older_than(&base.path().join("x.exe"), None, later, STALE_AFTER);
+        sweep_extractions_older_than_where(
+            &base.path().join("x.exe"),
+            None,
+            later,
+            STALE_AFTER,
+            &|root| root == base.path(),
+        );
 
         assert!(victim.join("important.txt").is_file());
         Ok(())
