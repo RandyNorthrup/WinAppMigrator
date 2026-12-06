@@ -171,9 +171,11 @@ name, so between them the app and the stub also, and the client as [above](#why-
   compatibility (`/CETCOMPAT`), `/DYNAMICBASE`, `/HIGHENTROPYVA`, and `/NXCOMPAT` (and `/DYNAMICBASE`
   + `/NXCOMPAT` on the 32-bit Windows 7 client);
 - open and lock the running installer executable once via `open_running_executable()`
-  (`QueryFullProcessImageNameW` + `FILE_SHARE_READ` + `FILE_FLAG_OPEN_REPARSE_POINT` + native NT path
-  matching via `GetFinalPathNameByHandleW`), preventing a post-UAC rename-and-decoy swap before either
-  package reading or Authenticode signature display;
+  (`QueryFullProcessImageNameW` + `FILE_SHARE_READ` + `FILE_FLAG_OPEN_REPARSE_POINT` + kernel
+  file-object verification via `NtAreMappedFilesTheSame` against `GetModuleHandleW(NULL)`, returning
+  the normalized path from `GetFinalPathNameByHandleW`), preventing post-UAC executable or
+  parent-directory rename-and-decoy swaps before either package reading or Authenticode signature
+  display;
 - run Windows tools by absolute path, with the Windows directory read from the admin-only
   registry rather than from an environment variable the user controls. winget is not a
   Windows tool. `PATH` only holds a shortcut to it in a folder the user can write to, so the

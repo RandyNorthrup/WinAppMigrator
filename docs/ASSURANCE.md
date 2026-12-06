@@ -61,8 +61,8 @@ Following Saltzer and Schroeder's secure design principles:
   both for preview and immediately prior to installation.
 - **Economy of Mechanism:** Single Rust workspace with minimal FFI (`unsafe`
   denied workspace-wide except `crates/winappmigrator-ui/src/hardening.rs`, which
-  wraps `kernel32` `SetDefaultDllDirectories`, `QueryFullProcessImageNameW`, and
-  `GetFinalPathNameByHandleW`) and standard reviewed cryptographic primitives.
+  wraps `kernel32` DLL-search/path/mapping calls and `ntdll`
+  `NtAreMappedFilesTheSame`) and standard reviewed cryptographic primitives.
 - **Open Design:** Full MIT-licensed source, documented threat model and gaps,
   signed releases with GitHub build attestations (`gh attestation verify`), and
   repeatable builds (`/BREPRO`).

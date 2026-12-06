@@ -514,12 +514,14 @@ tracks what is planned for them.
   can be undone. If that cannot ever happen, an administrator removes its folder under
   `%ProgramData%\WinAppMigrator\installs`.
 - The installer now locks its own live executable image once at startup (`open_running_executable()` using
-  `QueryFullProcessImageNameW`, `FILE_SHARE_READ`, `FILE_FLAG_OPEN_REPARSE_POINT`, and native NT path
-  matching via `GetFinalPathNameByHandleW`) and verifies its package and signature against that same locked
-  file, closing the post-UAC rename-and-decoy race for the installer. Still, read the signature line in the
-  window for unsigned installers. On a source PC, **WinAppMigrator Client** still resolves its own path via
-  `current_exe()` before copying itself into `%ProgramFiles%\WinAppMigrator Client`, leaving a brief window
-  between UAC approval and that copy if run from a folder an untrusted process already controls.
+  `QueryFullProcessImageNameW`, `FILE_SHARE_READ`, `FILE_FLAG_OPEN_REPARSE_POINT`, and kernel file-object
+  identity verification via `NtAreMappedFilesTheSame` against `GetModuleHandleW(NULL)`, returning the
+  normalized DOS path from `GetFinalPathNameByHandleW`) and verifies its package and signature against that
+  same locked file, closing post-UAC executable and parent-directory rename-and-decoy swaps (including
+  across 8.3 short paths and junctions). Still, read the signature line in the window for unsigned
+  installers. On a source PC, **WinAppMigrator Client** still resolves its own path via `current_exe()`
+  before copying itself into `%ProgramFiles%\WinAppMigrator Client`, leaving a brief window between UAC
+  approval and that copy if run from a folder an untrusted process already controls.
 - A package that may run its own files can also run them as a Microsoft-signed runtime installer's
   neighbor, since that installer loads DLLs from its folder. This adds nothing to what such a package
   can already do with its own files.

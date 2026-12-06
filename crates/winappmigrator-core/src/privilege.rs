@@ -256,7 +256,7 @@ pub(crate) fn hold_real_child_folder(
     let child = dir.open_with(name, &options)?.into_std();
     let is_real_child = child.metadata()?.is_dir()
         && parent_hold.metadata()?.is_dir()
-        && is_direct_child_handle(parent_hold, &child, name)?;
+        && is_direct_child_handle(parent_hold, &child, None)?;
     if is_real_child {
         return Ok(child);
     }
@@ -275,14 +275,17 @@ fn is_single_normal_component(name: &OsStr) -> bool {
     matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
-/// Whether `child`'s kernel final path (`GetFinalPathNameByHandleW`) is literally `parent_hold`
-/// joined with `expected_name`. Both handles must deny delete/rename sharing so neither path can
-/// move during the comparison. Because the paths come from the open kernel `FILE_OBJECT`s rather
-/// than re-walking names, toggling a junction on `parent_hold` before and after cannot fool this.
+/// Whether `child`'s kernel final path (`GetFinalPathNameByHandleW`) lies directly inside
+/// `parent_hold`'s final path, and (when `expected_name` is `Some`) has that exact final name.
+/// Passing `None` for `expected_name` allows opening an existing child directory through an 8.3
+/// short alias (such as `RUNNER~1` for `runneradmin`) while still rejecting any junction redirect
+/// out of `parent_hold`. Both handles must deny delete/rename sharing so neither path can move
+/// during the comparison. Because the paths come from the open kernel `FILE_OBJECT`s rather than
+/// re-walking names, toggling a junction on `parent_hold` before and after cannot fool this.
 fn is_direct_child_handle(
     parent_hold: &File,
     child: &File,
-    expected_name: &OsStr,
+    expected_name: Option<&OsStr>,
 ) -> io::Result<bool> {
     let parent_path = winx::file::get_file_path(parent_hold)?;
     let child_path = winx::file::get_file_path(child)?;
@@ -290,10 +293,8 @@ fn is_direct_child_handle(
     else {
         return Ok(false);
     };
-    Ok(
-        os_path_eq_ignore_case(child_parent.as_os_str(), parent_path.as_os_str())
-            && os_eq_ignore_case(child_name, expected_name),
-    )
+    let name_matches = expected_name.is_none_or(|expected| os_eq_ignore_case(child_name, expected));
+    Ok(os_path_eq_ignore_case(child_parent.as_os_str(), parent_path.as_os_str()) && name_matches)
 }
 
 fn os_path_eq_ignore_case(left: &OsStr, right: &OsStr) -> bool {
@@ -556,7 +557,7 @@ pub(crate) fn pin_held_folder(folder: &Path, hold: &File) -> io::Result<File> {
     let in_place = hold.metadata()?.is_dir()
         && pin.metadata()?.is_file()
         && pin_info.number_of_links() == 1
-        && is_direct_child_handle(hold, &pin, OsStr::new(&pin_name))?
+        && is_direct_child_handle(hold, &pin, Some(OsStr::new(&pin_name)))?
         && hold.metadata()?.is_dir();
     if in_place {
         return Ok(pin);
@@ -1355,8 +1356,9 @@ public static class WamLink {{
         assert!(!is_direct_child_handle(
             &hold,
             &decoy_file,
-            OsStr::new(".wam-pin-0123456789abcdef")
+            Some(OsStr::new(".wam-pin-0123456789abcdef"))
         )?);
+        assert!(!is_direct_child_handle(&hold, &decoy_file, None)?);
         let real = folder.join(".wam-pin-fedcba9876543210");
         let real_file = OpenOptions::new()
             .write(true)
@@ -1367,12 +1369,13 @@ public static class WamLink {{
         assert!(is_direct_child_handle(
             &hold,
             &real_file,
-            OsStr::new(".wam-pin-fedcba9876543210")
+            Some(OsStr::new(".wam-pin-fedcba9876543210"))
         )?);
+        assert!(is_direct_child_handle(&hold, &real_file, None)?);
         assert!(!is_direct_child_handle(
             &hold,
             &real_file,
-            OsStr::new(".wam-pin-0000000000000000")
+            Some(OsStr::new(".wam-pin-0000000000000000"))
         )?);
         Ok(())
     }
