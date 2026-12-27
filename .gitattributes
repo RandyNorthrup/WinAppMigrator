@@ -15,3 +15,6 @@
 *.exe binary
 *.dll binary
 *.zip binary
+
+# The translations are text, not code: without this, GitHub calls the project Fluent instead of Rust.
+*.ftl linguist-detectable=false
