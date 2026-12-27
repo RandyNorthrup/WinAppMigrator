@@ -317,6 +317,7 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     ChevronLeft,
+    Star,
 }
 
 /// A single value tile shown in a metrics row.
@@ -1638,6 +1639,22 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color3
         }
         Icon::ChevronLeft => {
             line(&[(0.66, 0.14), (0.3, 0.5), (0.66, 0.86)]);
+        }
+        Icon::Star => {
+            // The star on the website's own button.
+            line(&[
+                (0.5, 0.06),
+                (0.64, 0.34),
+                (0.94, 0.39),
+                (0.72, 0.61),
+                (0.78, 0.91),
+                (0.5, 0.77),
+                (0.22, 0.91),
+                (0.28, 0.61),
+                (0.06, 0.39),
+                (0.36, 0.34),
+                (0.5, 0.06),
+            ]);
         }
     }
 }

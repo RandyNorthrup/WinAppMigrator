@@ -940,6 +940,13 @@ impl WinAppMigratorApp {
             theme,
             &t!("app-result-run-it", app_name = app_name.as_str()),
         );
+        // Only once everything went right: whoever has a problem to read about has better things to do.
+        if role == Role::Success {
+            ui.add_space(SPACE_SM);
+            if star_button(ui, theme) {
+                crate::open_in_browser(REPOSITORY);
+            }
+        }
 
         warning_list(
             ui,
@@ -971,6 +978,22 @@ impl WinAppMigratorApp {
 }
 
 // ----- Free helpers ----------------------------------------------------------
+
+/// The project's page on GitHub, which is where a star is given.
+const REPOSITORY: &str = "https://github.com/RandyNorthrup/WinAppMigrator";
+
+/// The way to the project's page for someone the app just worked for. True when they chose it.
+pub(crate) fn star_button(ui: &mut egui::Ui, theme: &Theme) -> bool {
+    widgets::icon_text_button(
+        ui,
+        theme,
+        ButtonKind::Secondary,
+        Icon::Star,
+        &t!("app-result-star"),
+        true,
+    )
+    .clicked()
+}
 
 /// What happens to an app from a Windows older than 10, said once a drive or an image has one.
 pub(crate) fn older_windows_note(identity: &SourceIdentity) -> String {

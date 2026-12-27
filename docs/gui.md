@@ -95,7 +95,8 @@ its result belong to the app it started with.
 A build's outcome reads differently depending on what happened: a clean success, a
 warning if any file could not be captured (those files have no hash to check, so
 "hashes passed" alone would be misleading), or an instruction not to use the installer
-if its hash check failed.
+if its hash check failed. Only a clean success has **Star on GitHub** under it, which opens the
+project's page in the browser: someone with a problem to read about is not asked for anything.
 
 The installer stub is **embedded inside WinAppMigrator** at build time (see
 `winappmigrator-gui/build.rs`, which stages `winappmigrator-installer(.exe)` for

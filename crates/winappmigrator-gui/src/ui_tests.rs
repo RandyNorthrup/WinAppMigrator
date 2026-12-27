@@ -18,7 +18,7 @@ use winappmigrator_core::{
 use winappmigrator_ui::window::Opening;
 
 use crate::theme::{Role, ThemeMode};
-use crate::views::{compare_versions, outcome_summary};
+use crate::views::{compare_versions, outcome_summary, star_button};
 use crate::{
     BuildProgress, InventoryState, MigrationOutcome, OperationState, WinAppMigratorApp, fonts_dir,
     theme,
@@ -620,6 +620,51 @@ fn a_clean_build_reads_as_success() {
         assert!(harness.query_by_label_contains("Installer ready").is_some());
         preview(&mut harness, &format!("done-{name}"));
     }
+}
+
+#[test]
+fn a_star_is_asked_for_only_when_everything_went_right() {
+    let asked_after = |outcome: fn() -> MigrationOutcome| {
+        let harness = harness_with(ThemeMode::Dark, |app| {
+            select_first_looked_at(app);
+            app.migrate_state = OperationState::Completed;
+            app.last_outcome = Some(outcome());
+        });
+        harness.query_by_label("Star on GitHub").is_some()
+    };
+    assert!(asked_after(|| sample_outcome(Vec::new(), true)));
+    assert!(
+        !asked_after(|| sample_outcome(vec![copy_failure()], true)),
+        "files are missing from it"
+    );
+    assert!(
+        !asked_after(|| sample_outcome(Vec::new(), false)),
+        "it failed its hash check"
+    );
+
+    let harness = harness_with(ThemeMode::Dark, |app| {
+        select_first_looked_at(app);
+        app.migrate_state = OperationState::Failed;
+        app.last_error = Some("It failed.".to_owned());
+    });
+    assert!(harness.query_by_label("Star on GitHub").is_none());
+}
+
+/// The button by itself, as clicking it in the window would open a browser.
+#[test]
+fn the_star_button_says_when_it_was_chosen() {
+    let mut harness = Harness::new_ui_state(
+        |ui, chosen: &mut bool| {
+            *chosen |= star_button(ui, &theme::Theme::new(ThemeMode::Dark));
+        },
+        false,
+    );
+    theme::install_fonts(&harness.ctx, &crate::fonts_dir());
+    harness.run();
+    assert!(!*harness.state());
+    harness.get_by_label("Star on GitHub").click();
+    harness.run();
+    assert!(*harness.state());
 }
 
 /// The last look over a package is about what a stranger could read, and it comes last of however

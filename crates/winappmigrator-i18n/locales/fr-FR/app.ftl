@@ -189,6 +189,9 @@ app-result-two-files = Cette application est trop volumineuse pour un seul exéc
 # { $app_name } is the app's name. "Unknown publisher" is what Windows shows when it asks to run an unsigned program: use
 # Windows' own words for it in your language.
 app-result-run-it = Exécutez-le sur l'autre PC pour réinstaller { $app_name }. Il vérifie ses fichiers par SHA-256. Windows affiche « Éditeur inconnu », car les programmes d'installation que vous générez ne sont pas signés.
+# A button under a build that went well. It opens the project's page on GitHub, where a star is how people mark a project
+# they like. Use GitHub's own word for a star in your language, if it has one.
+app-result-star = Mettre une étoile sur GitHub
 # A heading over a list that opens and closes. { $count } is how many are in it.
 app-result-verification-errors = Erreurs de vérification ({ $count })
 # A heading over a list that opens and closes. { $count } is how many are in it.

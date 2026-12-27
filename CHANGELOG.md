@@ -2,6 +2,14 @@
 
 All notable project changes are tracked here.
 
+## Unreleased
+
+### Added
+
+- **Star on GitHub, after a build that went well.** When the app says "Installer ready", a button under
+  the result opens the project's page in the browser. It is not there after a build that failed, left files out, or still
+  says something of who it came from, and nothing opens unless it is clicked. In all 24 languages.
+
 ## 0.7.6 — 2026-12-06
 
 A security and maintenance release closing the two elevated path-race gaps previously tracked in `SECURITY.md` and `docs/PLAN.md` while keeping the workspace `unsafe_code` ban intact outside `hardening.rs`. Restore and uninstall folder pinning now operates relative to held directory handles with kernel final-path and link-count verification, installers lock and verify their own live executable image once for both package loading and signature display, WinAppMigrator Client now embeds its icon and version metadata (keeping KnownDLLs-only imports for Windows 7 SP1), `%LOCALAPPDATA%` preference reads and writes harden against reparse points, compatible dependency patches are applied, and security and signing documentation is synced. A WinAppMigrator Client from 0.7.x still pairs with this release.

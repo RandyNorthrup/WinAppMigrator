@@ -186,6 +186,9 @@ app-result-two-files = Aplikasi ini terlalu besar untuk satu file yang dapat die
 # { $app_name } is the app's name. "Unknown publisher" is what Windows shows when it asks to run an unsigned program: use
 # Windows' own words for it in your language.
 app-result-run-it = Jalankan penginstal di PC lain untuk menginstal ulang { $app_name }. Penginstal memeriksa file-nya dengan SHA-256. Windows menampilkan "Penerbit tidak dikenal" karena penginstal yang Anda buat tidak ditandatangani.
+# A button under a build that went well. It opens the project's page on GitHub, where a star is how people mark a project
+# they like. Use GitHub's own word for a star in your language, if it has one.
+app-result-star = Beri bintang di GitHub
 # A heading over a list that opens and closes. { $count } is how many are in it.
 app-result-verification-errors = Kesalahan verifikasi ({ $count })
 # A heading over a list that opens and closes. { $count } is how many are in it.

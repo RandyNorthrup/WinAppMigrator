@@ -1258,8 +1258,7 @@ impl WinAppMigratorApp {
                     .send_viewport_cmd(egui::ViewportCommand::Title(t!("app-name")));
             }
             LanguageAction::Report(url) => {
-                // In the browser, the way a folder is opened. Nothing is lost if it does not open.
-                let _ = hidden_command("explorer").arg(url).spawn();
+                open_in_browser(&url);
             }
         }
     }
@@ -1492,6 +1491,11 @@ fn add_fallback_fonts_for(ctx: &egui::Context, apps: &[InstalledApp]) {
             std::iter::once(app.display_name.as_str()).chain(app.publisher.as_deref())
         }),
     );
+}
+
+/// Open a web page in the browser, the way a folder is opened. Nothing is lost if it does not open.
+pub(crate) fn open_in_browser(url: &str) {
+    let _ = hidden_command("explorer").arg(url).spawn();
 }
 
 /// Open a folder in File Explorer.

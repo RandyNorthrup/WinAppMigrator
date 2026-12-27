@@ -189,6 +189,9 @@ app-result-two-files = یہ ایپ ایک قابل عمل فائل کے لیے �
 # { $app_name } is the app's name. "Unknown publisher" is what Windows shows when it asks to run an unsigned program: use
 # Windows' own words for it in your language.
 app-result-run-it = { $app_name } کو دوبارہ انسٹال کرنے کے لیے اسے دوسرے PC پر چلائیں۔ یہ SHA-256 کے ذریعے اپنی فائلوں کی جانچ کرتا ہے۔ Windows "نامعلوم ناشر" دکھاتا ہے کیونکہ آپ کے بنائے ہوئے انسٹالرز دستخط شدہ نہیں ہوتے۔
+# A button under a build that went well. It opens the project's page on GitHub, where a star is how people mark a project
+# they like. Use GitHub's own word for a star in your language, if it has one.
+app-result-star = GitHub پر ستارہ دیں
 # A heading over a list that opens and closes. { $count } is how many are in it.
 app-result-verification-errors = تصدیق کی خرابیاں ({ $count })
 # A heading over a list that opens and closes. { $count } is how many are in it.

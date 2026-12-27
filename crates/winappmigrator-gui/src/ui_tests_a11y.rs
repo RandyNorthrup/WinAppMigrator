@@ -32,6 +32,13 @@ fn built(app: &mut WinAppMigratorApp) {
     app.last_outcome = Some(sample_outcome(vec![copy_failure()], true));
 }
 
+/// A build with nothing wrong, which has the way to the project's page as well.
+fn built_well(app: &mut WinAppMigratorApp) {
+    select_first_looked_at(app);
+    app.migrate_state = OperationState::Completed;
+    app.last_outcome = Some(sample_outcome(Vec::new(), true));
+}
+
 fn failed(app: &mut WinAppMigratorApp) {
     select_first_looked_at(app);
     app.migrate_state = OperationState::Failed;
@@ -39,12 +46,13 @@ fn failed(app: &mut WinAppMigratorApp) {
 }
 
 /// The screens the app shows, by name.
-fn screens() -> [(&'static str, Setup); 5] {
+fn screens() -> [(&'static str, Setup); 6] {
     [
         ("nothing selected", |_| {}),
         ("ready to build", select_first_looked_at),
         ("building", building),
         ("built", built),
+        ("built well", built_well),
         ("failed", failed),
     ]
 }

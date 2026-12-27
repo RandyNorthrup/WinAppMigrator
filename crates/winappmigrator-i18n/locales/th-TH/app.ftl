@@ -186,6 +186,9 @@ app-result-two-files = แอปนี้ใหญ่เกินกว่าจ
 # { $app_name } is the app's name. "Unknown publisher" is what Windows shows when it asks to run an unsigned program: use
 # Windows' own words for it in your language.
 app-result-run-it = เรียกใช้ตัวติดตั้งบนพีซีเครื่องอื่นเพื่อติดตั้ง { $app_name } อีกครั้ง ตัวติดตั้งจะตรวจสอบไฟล์ด้วย SHA-256 ส่วน Windows จะแสดง “ผู้เผยแพร่ที่ไม่รู้จัก” เนื่องจากตัวติดตั้งที่คุณสร้างไม่ได้ลงนาม
+# A button under a build that went well. It opens the project's page on GitHub, where a star is how people mark a project
+# they like. Use GitHub's own word for a star in your language, if it has one.
+app-result-star = ให้ดาวบน GitHub
 # A heading over a list that opens and closes. { $count } is how many are in it.
 app-result-verification-errors = ข้อผิดพลาดในการตรวจสอบ ({ $count })
 # A heading over a list that opens and closes. { $count } is how many are in it.

@@ -186,6 +186,9 @@ app-result-two-files = 이 앱은 실행 파일 하나에 담기에는 너무 �
 # { $app_name } is the app's name. "Unknown publisher" is what Windows shows when it asks to run an unsigned program: use
 # Windows' own words for it in your language.
 app-result-run-it = 다른 PC에서 실행하여 { $app_name }을(를) 다시 설치하세요. 설치 관리자는 SHA-256으로 파일을 확인합니다. 직접 만든 설치 관리자는 서명되어 있지 않으므로 Windows에 "알 수 없는 게시자"가 표시됩니다.
+# A button under a build that went well. It opens the project's page on GitHub, where a star is how people mark a project
+# they like. Use GitHub's own word for a star in your language, if it has one.
+app-result-star = GitHub에서 스타 주기
 # A heading over a list that opens and closes. { $count } is how many are in it.
 app-result-verification-errors = 확인 오류({ $count })
 # A heading over a list that opens and closes. { $count } is how many are in it.
