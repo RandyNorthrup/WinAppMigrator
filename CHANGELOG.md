@@ -2,13 +2,29 @@
 
 All notable project changes are tracked here.
 
-## Unreleased
+## 0.7.7 — 2026-12-26
+
+A small release. When an installer builds with nothing wrong, the app now has a **Star on GitHub** button under it, which
+opens the project's page in your browser if you click it. The library that reads the app's own data files is updated for
+three security notices, none of which could affect WinAppMigrator. A WinAppMigrator Client from 0.7.x still pairs with
+this release.
 
 ### Added
 
 - **Star on GitHub, after a build that went well.** When the app says "Installer ready", a button under
   the result opens the project's page in the browser. It is not there after a build that failed, left files out, or still
   says something of who it came from, and nothing opens unless it is clicked. In all 24 languages.
+
+### Security
+
+- **`serde_json` 1.0.157**, for RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659. None could be reached: the
+  first two need a feature of the library that is off here, and the third a kind of map nothing here reads. `serde` goes to
+  1.0.230, as 1.0.229 was withdrawn.
+
+### Changed
+
+- **CI and releases install `cargo-audit` and `cargo-deny` on runners without `unzip`**, which GitHub's Windows runners no
+  longer come with.
 
 ## 0.7.6 — 2026-12-06
 
