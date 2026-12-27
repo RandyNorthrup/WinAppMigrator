@@ -5,6 +5,7 @@
   "s_site": "网站",
   "s_docs": "文档",
   "s_download": "下载",
+  "s_star": "在 GitHub 上加星标",
   "s_all_pages": "所有页面",
   "s_documentation": "文档",
   "s_updated": "上次更改时间：{date}。所述内容适用于 WinAppMigrator 的最新版本 {version}。",

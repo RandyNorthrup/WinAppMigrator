@@ -5,6 +5,7 @@
   "s_site": "Witryna",
   "s_docs": "Dokumentacja",
   "s_download": "Pobierz",
+  "s_star": "Daj gwiazdkę na GitHubie",
   "s_all_pages": "Wszystkie strony",
   "s_documentation": "Dokumentacja",
   "s_updated": "Ostatnia zmiana: {date}. Opisuje program WinAppMigrator w najnowszej wersji, {version}.",

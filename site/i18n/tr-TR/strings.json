@@ -5,6 +5,7 @@
   "s_site": "Site",
   "s_docs": "Belgeler",
   "s_download": "İndir",
+  "s_star": "GitHub'da yıldız ver",
   "s_all_pages": "Tüm sayfalar",
   "s_documentation": "Belgeler",
   "s_updated": "Son değişiklik: {date}. WinAppMigrator'ı en son sürümü olan {version} itibarıyla anlatır.",

@@ -494,6 +494,7 @@ def build(args: argparse.Namespace) -> None:
             "s_site": html.escape(said["s_site"]),
             "s_docs": html.escape(said["s_docs"]),
             "s_download": html.escape(said["s_download"]),
+            "s_star": html.escape(said["s_star"]),
             "s_all_pages": html.escape(said["s_all_pages"]),
             "s_documentation": html.escape(said["s_documentation"]),
             "s_updated": fill_words(html.escape(said["s_updated"]), date=updated, version=html.escape(version)),

@@ -5,6 +5,7 @@
   "s_site": "サイト",
   "s_docs": "ドキュメント",
   "s_download": "ダウンロード",
+  "s_star": "GitHub でスターを付ける",
   "s_all_pages": "すべてのページ",
   "s_documentation": "ドキュメント",
   "s_updated": "最終更新日：{date}。最新リリース {version} 時点の WinAppMigrator について説明しています。",

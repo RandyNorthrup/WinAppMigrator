@@ -5,6 +5,7 @@
   "s_site": "Site",
   "s_docs": "Documentation",
   "s_download": "Télécharger",
+  "s_star": "Mettre une étoile sur GitHub",
   "s_all_pages": "Toutes les pages",
   "s_documentation": "Documentation",
   "s_updated": "Dernière modification : {date}. Décrit WinAppMigrator dans sa dernière version, {version}.",

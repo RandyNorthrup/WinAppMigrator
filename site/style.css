@@ -10,6 +10,7 @@
   --accent: #2d63e0;
   --accent-text: #ffffff;
   --accent-soft: #e8effd;
+  --star: #d99a00;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 8px 24px rgb(16 24 40 / 8%);
   --syntax-comment: #57606a;
   --syntax-keyword: #cf222e;
@@ -34,6 +35,7 @@
     --accent: #6d97ff;
     --accent-text: #0d1220;
     --accent-soft: #1b2640;
+    --star: #f5b301;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 35%);
     --syntax-comment: #8b949e;
     --syntax-keyword: #ff7b72;
@@ -124,7 +126,9 @@ kbd {
 
 .top-links {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
 }
 
 .top-links a {
@@ -136,6 +140,28 @@ kbd {
 .top-links a:hover,
 .top-links a:focus-visible {
   color: var(--accent);
+}
+
+.top-links .star {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.top-links .star:hover,
+.top-links .star:focus-visible {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.star svg {
+  flex: none;
+  color: var(--star);
 }
 
 /* Documentation pages: the list of pages, then the page */
@@ -690,6 +716,19 @@ kbd {
 
 .languages a[aria-current="page"] {
   font-weight: 650;
+}
+
+/* On a phone the star button goes below the other links, and the menu goes to the end of their row, where its list opens
+   onto the screen */
+
+@media (max-width: 600px) {
+  .top-links {
+    width: 100%;
+  }
+
+  .languages {
+    margin-inline-start: auto;
+  }
 }
 
 /* A page translated by machine says so, and leads to the English */

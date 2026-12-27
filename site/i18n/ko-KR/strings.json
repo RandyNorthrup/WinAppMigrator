@@ -5,6 +5,7 @@
   "s_site": "사이트",
   "s_docs": "설명서",
   "s_download": "다운로드",
+  "s_star": "GitHub에서 스타 주기",
   "s_all_pages": "모든 페이지",
   "s_documentation": "설명서",
   "s_updated": "마지막 변경: {date}. 최신 릴리스인 {version} 기준으로 WinAppMigrator를 설명합니다.",
