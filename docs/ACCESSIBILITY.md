@@ -1,7 +1,8 @@
 # Accessibility Conformance Report
 
-**WinAppMigrator 0.7.7**: the app (`WinAppMigrator-v0.7.7.exe`), the installers it builds (with their uninstaller), and
-WinAppMigrator Client. The website, <https://winappmigrator.com/>, has its own section at the end.
+**WinAppMigrator 0.7.8**: the app (`WinAppMigrator-v0.7.8.exe`), the installers it builds (with their uninstaller), and
+WinAppMigrator Client. The website, <https://winappmigrator.com/>, has its own section at the end. For what this means when you
+use it, known limitations, and how to report a barrier, see the [accessibility statement](../ACCESSIBILITY.md).
 
 | | |
 | --- | --- |

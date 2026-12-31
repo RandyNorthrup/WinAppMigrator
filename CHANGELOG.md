@@ -2,6 +2,41 @@
 
 All notable project changes are tracked here.
 
+## 0.7.8 — 2026-12-30
+
+A security and privacy release. WinAppMigrator Client, the part that runs on an old PC so an app can be moved over the
+network, no longer gives out the places where Windows keeps passwords and keys, or files named as a store of either, even to
+someone who has its code. There is now a [Privacy Policy](https://winappmigrator.com/Privacy-Policy), an accessibility
+statement, and a guide to telling an official download from a copy. If you move apps over the network, save the client again
+from this version. A client from 0.7.x still pairs with it.
+
+### Added
+
+- **A [Privacy Policy](https://winappmigrator.com/Privacy-Policy)**, linked from the website, the README, and the WinGet
+  manifest. It says what the program reads, what goes in an installer, what crosses a network, how long logs and records are
+  kept, how to delete each, and what you can choose.
+- **An accessibility statement**, [ACCESSIBILITY.md](ACCESSIBILITY.md): what is aimed for, where it works, known limitations with
+  ways around them, and how to report a barrier.
+- **How to tell an official download from a fork's build**, in [SECURITY.md](SECURITY.md#official-downloads-and-forks).
+
+### Security
+
+- **WinAppMigrator Client keeps passwords and keys back, whoever asks.** It already refused the `SAM` and `SECURITY` hives. It
+  now refuses everywhere Windows keeps secrets, such as an account's master keys, saved credentials, vault, and private keys,
+  Wi-Fi keys, a domain's `ntds.dit`, memory left on the drive, and an unattended setup's answers. It also refuses to read a file
+  named as a store of passwords or keys, such as a browser's `Login Data`, `id_rsa`, or `*.kdbx`, by its long name or a short one
+  like `LOGIND~1`. The app never packed any of these. This stops a changed copy of the app from asking an official client for
+  them, once someone has been talked into reading out a code. It takes the new client on the old PC, so save it again from the
+  app. Either version of the client still pairs with either version of the app.
+
+### Changed
+
+- **`zbus` 5.19.2 and `zvariant` 5.15.2**, for RUSTSEC-2026-0724, RUSTSEC-2026-0740, and RUSTSEC-2026-0741. They are for Linux,
+  and are listed with this project's dependencies without ever being built into it.
+- **A published release can no longer be changed**, by anyone: GitHub locks its files and its tag. The repository's workflows run
+  only GitHub's own actions and five named others, each pinned to an exact commit, and nothing runs for a pull request from
+  outside until the maintainer has approved it.
+
 ## 0.7.7 — 2026-12-26
 
 A small release. When an installer builds with nothing wrong, the app now has a **Star on GitHub** button under it, which

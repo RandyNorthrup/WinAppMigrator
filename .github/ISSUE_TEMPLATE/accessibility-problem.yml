@@ -7,8 +7,9 @@ body:
     attributes:
       value: |
         WinAppMigrator aims to be usable by everyone, with a keyboard, a screen reader, a contrast theme, larger text,
-        or anything else. Tell us what got in your way, and we will fix it. See docs/ACCESSIBILITY.md for what has
-        been checked.
+        or anything else. Tell us what got in your way, and we will fix it. What is already
+        known is in [ACCESSIBILITY.md](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/ACCESSIBILITY.md). You do not
+        need to say anything about a disability.
   - type: textarea
     id: what
     attributes:
@@ -38,4 +39,4 @@ body:
     id: version
     attributes:
       label: WinAppMigrator Version
-      placeholder: "0.7.7"
+      placeholder: "0.7.8"
