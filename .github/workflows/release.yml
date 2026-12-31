@@ -393,10 +393,12 @@ jobs:
           Copy-Item README.md, CHANGELOG.md, LICENSE, "$env:RUNNER_TEMP\wam-licenses\THIRD-PARTY-LICENSES.md" "dist/$name/"
           Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip" -Force
           Copy-Item $app "dist/WinAppMigrator-$env:TAG.exe"
-          foreach ($f in @("dist/$name.zip", "dist/WinAppMigrator-$env:TAG.exe")) {
+          # Lines end in LF alone: `sha256sum -c` takes a CR for part of the file's name.
+          $sums = foreach ($f in @("dist/$name.zip", "dist/WinAppMigrator-$env:TAG.exe")) {
             $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
-            "$h  $(Split-Path $f -Leaf)" | Out-File dist/SHA256SUMS.txt -Append -Encoding ascii
+            "$h  $(Split-Path $f -Leaf)`n"
           }
+          Set-Content dist/SHA256SUMS.txt -Value (-join $sums) -NoNewline -Encoding ascii
           Write-Host '--- SHA256SUMS.txt ---'
           Get-Content dist/SHA256SUMS.txt
 
