@@ -10,6 +10,7 @@
 //!   the network and cannot be guessed from what does, then ChaCha20-Poly1305 for everything after.
 //! - [`protocol`]: what is asked and answered.
 //! - [`paths`]: which paths may be asked about at all.
+//! - [`secrets`]: which of those are never answered with what they hold.
 //!
 //! This crate builds for Windows 7 as well as 10 and 11, so it uses nothing newer than both have.
 
@@ -17,6 +18,7 @@ pub mod channel;
 pub mod discovery;
 pub mod paths;
 pub mod protocol;
+pub mod secrets;
 
 use std::io;
 

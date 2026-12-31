@@ -12,6 +12,7 @@ use winappmigrator_link::paths::names_of;
 use winappmigrator_link::protocol::{
     About, Entry, EntryKind, FailureKind, MAX_LISTED, MAX_READ, Request, Response, decode, encode,
 };
+use winappmigrator_link::secrets::{holds_windows_secrets, may_be_credential_file};
 use winappmigrator_link::{LinkError, Result};
 
 /// What a request could not be answered with.
@@ -24,10 +25,8 @@ const MAX_LISTED_BYTES: usize = 512 * 1024;
 const MAX_LIST_ENTRIES: usize = 125 * MAX_LISTED;
 /// Most verified parent folders cached in memory at once on the 32-bit client.
 const MAX_CHECKED: usize = 16_384;
-
-/// The hives of `System32\config` that hold this PC's passwords and secrets. A build never needs them,
-/// so no builder is given them, with each file Windows keeps beside one for its log or a backup.
-const SECRET_HIVES: &[&str] = &["sam", "security"];
+/// What is said of a file or folder that is not given out, whoever asks.
+const KEPT_BACK: &str = "that holds passwords or keys, which no build needs";
 
 /// Answer a builder until it closes the link. Each folder found not to be a link is remembered for
 /// the session, as a scan asks about many files in the same few folders.
@@ -151,6 +150,10 @@ fn read(
     length: u32,
     checked: &mut HashSet<PathBuf>,
 ) -> std::result::Result<(Response, Vec<u8>), Refusal> {
+    // Describing and listing one still work, so that the builder can name what it leaves out.
+    if path.rsplit('\\').next().is_some_and(may_be_credential_file) {
+        return Err((FailureKind::Refused, KEPT_BACK.to_owned()));
+    }
     let full = locate(root, path, checked)?;
     not_a_link(&full)?;
     let mut file = File::open(&full).map_err(|error| failure(&error))?;
@@ -184,11 +187,8 @@ fn locate(
             "that is not a path below the drive's root in ordinary names".to_owned(),
         )
     })?;
-    if is_secret_hive(&names) {
-        return Err((
-            FailureKind::Refused,
-            "that holds this PC's passwords, which no build needs".to_owned(),
-        ));
+    if holds_windows_secrets(&names) {
+        return Err((FailureKind::Refused, KEPT_BACK.to_owned()));
     }
     let mut full = root.to_path_buf();
     let last = names.len().saturating_sub(1);
@@ -218,39 +218,6 @@ fn locate(
         }
     }
     Ok(full)
-}
-
-/// Whether a path is one of [`SECRET_HIVES`] in Windows' `System32\config` (including under
-/// `Windows.old\Windows\...`) or legacy `Windows\repair`, as its log, TxR/CLFS file, 8.3 short
-/// name, or backup in `RegBack`.
-fn is_secret_hive(names: &[&str]) -> bool {
-    let tail_has_secret = |tail: &[&str]| {
-        tail.iter().any(|name| {
-            // Refuse 8.3 short names (e.g. `SAM~1.LOG`, `SECURI~1.LOG`) inside hive folders.
-            if name.contains('~') {
-                return true;
-            }
-            // Split on `.` and `{` so TxR logs like `SAM{<guid>}.TM.blf` are caught too.
-            let stem = name
-                .split(['.', '{'])
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            SECRET_HIVES.contains(&stem.as_str())
-        })
-    };
-    let under_system32_config = names.windows(2).enumerate().any(|(idx, pair)| {
-        idx >= 1
-            && pair[0].eq_ignore_ascii_case("System32")
-            && pair[1].eq_ignore_ascii_case("config")
-            && tail_has_secret(&names[idx + 2..])
-    });
-    let under_repair = names.windows(2).enumerate().any(|(idx, pair)| {
-        (pair[0].eq_ignore_ascii_case("Windows") || pair[0].eq_ignore_ascii_case("WINNT"))
-            && pair[1].eq_ignore_ascii_case("repair")
-            && tail_has_secret(&names[idx + 2..])
-    });
-    under_system32_config || under_repair
 }
 
 fn not_a_link(full: &Path) -> std::result::Result<(), Refusal> {
@@ -548,6 +515,99 @@ mod tests {
             );
             assert!(!refused(&response), "{path}: {response:?}");
         }
+    }
+
+    #[test]
+    fn a_store_of_passwords_is_named_but_never_read_and_windows_own_not_even_that() {
+        let Some(root) = root() else {
+            return;
+        };
+        let mut checked = HashSet::new();
+        let mut ask = |request| answer(request, &root.0, &about(), &mut checked);
+        let refused = |response: &Response| {
+            matches!(
+                response,
+                Response::Failed {
+                    kind: FailureKind::Refused,
+                    ..
+                }
+            )
+        };
+        let whole = |path: &str| Request::Read {
+            path: path.to_owned(),
+            offset: 0,
+            length: 100,
+        };
+        let app = r"Users\me\AppData\Roaming\Acme";
+        let master_keys = r"Users\me\AppData\Roaming\Microsoft\Protect";
+        let secret = b"hunter2";
+        for (folder, name) in [
+            (app, "Login Data"),
+            (app, "logins.json"),
+            (app, "settings.json"),
+            (master_keys, "CREDHIST"),
+        ] {
+            let folder = root.0.join(folder);
+            assert!(fs::create_dir_all(&folder).is_ok());
+            assert!(fs::write(folder.join(name), secret).is_ok());
+        }
+
+        // An app's settings are read, so what is refused below is refused for its name.
+        let (response, body) = ask(whole(&format!(r"{app}\settings.json")));
+        assert_eq!((response, body.as_slice()), (Response::Read, &secret[..]));
+
+        for name in ["Login Data", "LOGIN DATA", "logins.json"] {
+            let (response, body) = ask(whole(&format!(r"{app}\{name}")));
+            assert!(
+                refused(&response) && body.is_empty(),
+                "{name}: {response:?}"
+            );
+        }
+        // Where the drive makes short names, each of these opens one of those files.
+        for name in ["LOGIND~1", "LOGINS~1.JSO"] {
+            let (response, body) = ask(whole(&format!(r"{app}\{name}")));
+            assert!(
+                refused(&response) && body.is_empty(),
+                "{name}: {response:?}"
+            );
+        }
+        let (described, _) = ask(Request::Describe {
+            path: format!(r"{app}\Login Data"),
+        });
+        assert!(
+            matches!(&described, Response::Described { entry } if entry.kind == EntryKind::File),
+            "the builder says what it leaves out: {described:?}"
+        );
+        let (listed, _) = ask(Request::List {
+            path: app.to_owned(),
+            from: 0,
+        });
+        assert!(
+            matches!(&listed, Response::Listed { entries, .. } if entries.len() == 3),
+            "{listed:?}"
+        );
+
+        for request in [
+            whole(&format!(r"{master_keys}\CREDHIST")),
+            Request::Describe {
+                path: master_keys.to_owned(),
+            },
+            Request::List {
+                path: master_keys.to_owned(),
+                from: 0,
+            },
+        ] {
+            let (response, body) = ask(request);
+            assert!(refused(&response) && body.is_empty(), "{response:?}");
+        }
+        let (beside, _) = ask(Request::List {
+            path: r"Users\me\AppData\Roaming\Microsoft".to_owned(),
+            from: 0,
+        });
+        assert!(
+            matches!(&beside, Response::Listed { entries, .. } if entries.len() == 1),
+            "{beside:?}"
+        );
     }
 
     #[test]

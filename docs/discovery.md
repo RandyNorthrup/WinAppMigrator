@@ -869,8 +869,10 @@ named by its full path. See [signing.md](signing.md#why-the-client-may-be-signed
 Pairing has 15 seconds, so a PC that connects and says nothing cannot keep another from pairing. A paired link that asks
 nothing for 30 minutes is closed. The client keeps running, with its snapshot and rules, until it is stopped.
 
-It never gives out the hives in `System32\config` that hold the PC's passwords and secrets, `SAM` and `SECURITY`, or any file
-there named for them, as no build needs them. A folder is listed in pages that fit in a message, however long its names are.
+It never gives out where Windows keeps passwords and keys, such as the `SAM` and `SECURITY` hives and an account's `Protect` and
+`Credentials` folders, or what is in a file named as a store of either, such as `Login Data` or `*.kdbx`, as no build needs
+them. Which those are is in `winappmigrator_link::secrets`, by long name and by any short one Windows could open it as, and the
+builder goes by the same list of files for what it leaves out. A folder is listed in pages that fit in a message, however long its names are.
 
 **Finding it.** The app sends a query to the broadcast address of each IPv4 network it is on (`Get-NetIPAddress`) and to
 `255.255.255.255`, and each client answers with its PC's name, Windows and architecture (`winappmigrator_link::discovery`). That

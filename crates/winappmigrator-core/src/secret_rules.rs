@@ -6,6 +6,9 @@
 //! named for the person building, and there is nothing in a package to restore over what the other
 //! PC has. So nothing has to be redacted, and nothing here can overwrite a real value there.
 //!
+//! Which files are credentials by name alone is in `winappmigrator_link::secrets`, since a client
+//! refuses to give those out by the same names.
+//!
 //! This goes by names and a few shapes of text. It finds what is called what it is, and no more:
 //! a program's own file format, or a value with a name that does not say, is not looked inside.
 //! The rules are pure, and false positives are pinned below, since a setting wrongly left out can
@@ -15,6 +18,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use winappmigrator_i18n::t;
+use winappmigrator_link::secrets::is_credential_file_name;
 
 use crate::license_scan::is_license_registry_name;
 use crate::models::{
@@ -128,53 +132,6 @@ const CREDENTIAL_FIELDS: &[&str] = &[
     "sharedaccesssignature",
     "token",
 ];
-/// Files that are named for what they hold.
-const SECRET_FILE_NAMES: &[&str] = &[
-    ".dockercfg",
-    ".env",
-    ".git-credentials",
-    ".htpasswd",
-    ".netrc",
-    ".npmrc",
-    ".pgpass",
-    ".pypirc",
-    "_netrc",
-    "cookies",
-    "credentials",
-    "credentials.json",
-    "credentials.xml",
-    "id_dsa",
-    "id_ecdsa",
-    "id_ed25519",
-    "id_rsa",
-    "key3.db",
-    "key4.db",
-    "local state",
-    "login data",
-    "logins.csv",
-    "logins.json",
-    "passwd.txt",
-    "password.txt",
-    "passwords.csv",
-    "passwords.txt",
-    "secret.json",
-    "secrets.json",
-    "secrets.yaml",
-    "secrets.yml",
-    "token.json",
-    "tokens.json",
-    "wallet.dat",
-    "web data",
-    "login data for account",
-];
-/// What SQLite keeps beside a database as it writes, which holds what the database does. So
-/// `Login Data-journal` is as much a store of passwords as `Login Data` is.
-const DATABASE_SIDE_FILES: &[&str] = &["-journal", "-shm", "-wal"];
-/// Extensions of what holds a private key or a store of passwords, whatever it is called. A VPN's
-/// profile usually has its keys in it, and one that does not is nothing an app needs to start.
-const SECRET_FILE_EXTENSIONS: &[&str] = &[
-    "jks", "kdb", "kdbx", "keystore", "ovpn", "p12", "pfx", "ppk",
-];
 /// These can be public, and apps ship them that way: Git and Python each have a `cacert.pem` they
 /// cannot work without. So it takes finding a private key in one for it to count.
 const KEY_FILE_EXTENSIONS: &[&str] = &["key", "pem"];
@@ -191,9 +148,6 @@ const DER_LONG_LENGTH: u8 = 0x80;
 const DER_MOST_LENGTH_BYTES: usize = 4;
 /// A key file is nowhere near this, and one this size is not read whole for a marker.
 pub(crate) const MAX_KEY_FILE_BYTES: u64 = 1024 * 1024;
-const ENV_FILE_PREFIX: &str = ".env.";
-/// `.env.example` and the like are what a project shows others, not what it uses.
-const ENV_FILE_EXAMPLES: &[&str] = &["defaults", "dist", "example", "sample", "template"];
 /// What a value holds when its name says password and it holds no password.
 const NOT_A_CREDENTIAL: &[&str] = &["0", "1", "false", "no", "none", "true", "yes"];
 const DPAPI_PROVIDER_GUID_HEX: &str = "d08c9ddf0115d1118c7a00c04fc297eb";
@@ -475,25 +429,14 @@ pub fn is_secret_file(path: &Path, read_start: impl FnOnce() -> Option<Vec<u8>>)
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
-    let name = name.to_ascii_lowercase();
-    let database = DATABASE_SIDE_FILES
-        .iter()
-        .find_map(|side| name.strip_suffix(side))
-        .unwrap_or(&name);
-    if SECRET_FILE_NAMES.contains(&database) {
+    if is_credential_file_name(name) {
         return true;
-    }
-    if let Some(kind) = name.strip_prefix(ENV_FILE_PREFIX) {
-        return !ENV_FILE_EXAMPLES.contains(&kind);
     }
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    if SECRET_FILE_EXTENSIONS.contains(&extension.as_str()) {
-        return true;
-    }
     if KEY_FILE_EXTENSIONS.contains(&extension.as_str()) {
         return read_start().is_none_or(|bytes| {
             holds_a_private_key(&bytes)

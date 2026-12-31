@@ -34,6 +34,32 @@ without the User Data option, those can hold:
 Nothing can take those out of an installer that has already been built. Build it again with `0.5.0` or later if you want one to
 share, and see [what still applies](#an-installer-can-contain-secrets).
 
+## Official downloads and forks
+
+The source is public under the MIT license, so anyone may copy it, change it, and build a program of their own from it. That is
+what a fork is, and it gets nobody into this one:
+
+- **The official downloads** are on this repository's [releases page](https://github.com/RandyNorthrup/WinAppMigrator/releases),
+  which [winappmigrator.com](https://winappmigrator.com/) and WinGet's `RandyNorthrup.WinAppMigrator` also point to. Nothing
+  downloaded from anywhere else is from this project, whatever it is called.
+- **A fork cannot sign as this project.** The app and WinAppMigrator Client are signed as Randy Northrup by a job that runs only
+  in this repository, for a version tag that only the maintainer can push. A build of a fork has no signature, or someone else's.
+- **A fork cannot pass the provenance check.** `gh attestation verify <file> --repo RandyNorthrup/WinAppMigrator` succeeds only
+  for a file this repository's own release workflow built.
+- **A release cannot be changed once it is out.** From the first release after `v0.7.7` on, GitHub locks its files and its tag, for
+  the maintainer too.
+- **A fork cannot change this repository.** Its pull requests run with no secrets and a token that can only read, and nothing is
+  merged except by the maintainer.
+
+**Before you run a copy you were given,** look at its signature, in its file's **Properties**, **Digital Signatures**. The app
+and the client say Randy Northrup. If yours does not, take it from the releases page instead. An installer that the app built is
+different: those are unsigned unless whoever built one signed it, so ask who made it.
+
+**If someone you do not know asks you to run WinAppMigrator Client and read them the code, do not.** The code lets them read
+that PC's files.
+
+If you find a copy that passes itself off as this project, please [report it](#reporting-a-vulnerability).
+
 ## What to know before you run an installer
 
 An installer built with WinAppMigrator runs **elevated** and reinstalls what its package
@@ -266,7 +292,19 @@ is, above, and the link adds this:
 - **The client only reads, and only below the snapshot's root.** Every path is checked for names Windows would read as
   something else and for `..`, and each folder on the way for a link, which is never followed. It writes nothing on the PC
   but its own record, a snapshot, two firewall rules, and while it runs a copy of itself in Program Files, all removed when it
-  stops or by its next run. It never gives out `SAM` or `SECURITY`, the hives that hold the PC's passwords and secrets.
+  stops or by its next run.
+- **The client keeps passwords and keys back, whoever asks.** The source is public, so anyone can change the app to ask for
+  more than a build needs, and a person can be talked into reading a code out. So the client itself refuses, with a code or
+  without (`winappmigrator_link::secrets`):
+  - where Windows keeps secrets: the `SAM` and `SECURITY` hives and a domain's `ntds.dit`; the `Protect`, `Credentials`,
+    `Vault`, `Crypto`, `Ngc`, `Wlansvc` and `Group Policy` folders in Windows' own `Microsoft` folders; `System Volume
+    Information`; the page, swap and hibernation files; crash dumps in the Windows folder; and an unattended setup's answers;
+  - what is in a file named as a store of passwords or keys, such as a browser's `Login Data`, `logins.json`, `id_rsa`, `.env`,
+    `*.kdbx` or `*.pfx`. The app goes by the same names for what it leaves out of an installer, so a build loses nothing. It can
+    still see that the file is there, to say it was left out.
+
+  This goes by names, short ones like `LOGIND~1` too. It cannot know what is in an app's own files, which a paired PC can read,
+  so give the code to nobody you would not let sit at that PC. Clients before `0.7.8` refused only `SAM` and `SECURITY`.
 - **Run the client from a USB drive or a folder only you can write to.** Once Windows has asked whether it may run, it copies
   itself into Program Files and runs that copy. Someone else who could write to the folder it was run from could, in that
   moment, put a program of their own in its place, and have that copied and run instead.
