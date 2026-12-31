@@ -149,7 +149,8 @@ everything that runs code from the repository or crates.io out of the signing jo
 
 Cut a release by pushing a `v*` tag of three parts that matches the version in `Cargo.toml`, or the run stops at its
 first check: see [Cutting a release](../CONTRIBUTING.md#cutting-a-release). To retry a run that failed before publishing, start the
-workflow from that tag. If the release already exists, delete it first. Releases before `v0.5.0` were not signed, so this
+workflow from that tag. Once a release is published, its files and its tag are locked and
+that version cannot be used again, so a mistake in one is fixed by the next version. Releases before `v0.5.0` were not signed, so this
 path first runs at that tag.
 
 Check the exe or the zip:

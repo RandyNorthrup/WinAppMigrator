@@ -194,7 +194,8 @@ $env:WAM_UI_PREVIEW_DIR = "$env:TEMP\wam-preview"
 cargo test -p winappmigrator-gui -p winappmigrator-installer --lib -- --test-threads=1
 ```
 
-See [docs/gui.md](docs/gui.md) for the conventions.
+See [docs/gui.md](docs/gui.md) for the conventions, and [ACCESSIBILITY.md](ACCESSIBILITY.md#if-you-contribute) for what a
+screen has to keep to.
 
 ## Cutting a release
 
@@ -215,5 +216,6 @@ unless the tag is `v` and the version in `Cargo.toml`, runs clippy and the tests
 does not hold the stub byte for byte. The next signs the app, running nothing from the repository or crates.io, and checks that
 signature. The last, which cannot sign, records where the downloads were built and publishes them. Only a `v*` tag can reach the
 signing, in the `release` environment. To
-retry a run that failed before publishing, start the workflow from that tag. If the release already exists, delete it first. See
+retry a run that failed before publishing, start the workflow from that tag. Once a release is published, its files and its tag are locked and
+that version cannot be used again, so a mistake in one is fixed by the next version. See
 [docs/signing.md](docs/signing.md) for how signing is set up, which a fork does not have.

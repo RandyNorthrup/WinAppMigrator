@@ -74,7 +74,7 @@ services, and runtimes, and packs them into a single `.exe`, or two files if it 
   for corrections. See [Translating](docs/TRANSLATING.md).
 - **Works with a keyboard, a screen reader, and Windows' accessibility settings.** Contrast themes, Text size up to
   225%, and Animation effects are followed, and WCAG 2.2 AA is the aim; the
-  [Accessibility Conformance Report](docs/ACCESSIBILITY.md) says how far it gets, self-assessed.
+  [accessibility statement](ACCESSIBILITY.md) says what works, what does not yet, and how to report a barrier.
 
 ## How It Works
 
@@ -413,6 +413,10 @@ Open issues are tracked in the [plan](https://github.com/RandyNorthrup/WinAppMig
   records build provenance you can check with `gh attestation verify`. Earlier downloads are
   unsigned. Installers you build are not signed unless you sign them, so Windows shows "Unknown
   publisher" for them. [Why, and how to sign one](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/signing.md).
+- **Get it from here.** The official downloads are on the [releases page](https://github.com/RandyNorthrup/WinAppMigrator/releases),
+  [winappmigrator.com](https://winappmigrator.com/), and WinGet. Anyone may fork the source, but a fork's build cannot carry this
+  project's signature or pass its provenance check.
+  [How to tell](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/SECURITY.md#official-downloads-and-forks).
 
 More in [SECURITY.md](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/SECURITY.md).
 
@@ -477,6 +481,9 @@ there is replaced.
 
 ## What It Keeps on Your PC
 
+The [Privacy Policy](https://winappmigrator.com/Privacy-Policy) says what is read, kept, and sent, for how long, and how to delete
+it. The developer receives nothing from the program.
+
 - **The app** needs no install, and keeps only what you choose in it, in `%LOCALAPPDATA%\WinAppMigrator`: the light or
   dark mode, the language, and the output folder you built in last, if you chose one. What it builds goes in that folder,
   by default under `%USERPROFILE%\WinAppMigrator`, in a folder for each app.
@@ -531,7 +538,9 @@ authority, and win if the two ever disagree.
 | [Interface](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/gui.md) | How the screens are built, and the design conventions |
 | [Signing](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/signing.md) | What is signed, what must never be, and how |
 | [Translating](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/TRANSLATING.md) | How the 24 languages are kept, and how to correct one |
-| [Accessibility](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/ACCESSIBILITY.md) | The conformance report: WCAG 2.2 and EN 301 549, criterion by criterion |
+| [Privacy Policy](https://winappmigrator.com/Privacy-Policy) | What is read, kept, and sent, for how long, and how to delete it |
+| [Accessibility](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/ACCESSIBILITY.md) | What works with assistive technology, known limitations, and how to report a barrier |
+| [Accessibility Conformance Report](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/ACCESSIBILITY.md) | WCAG 2.2 and EN 301 549, criterion by criterion |
 | [Plan & Roadmap](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/PLAN.md) | Scope, 12-month roadmap, and open issues in priority order |
 | [Security](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/SECURITY.md) | The trust model, response process, and how to report a vulnerability |
 | [Assurance Case](https://github.com/RandyNorthrup/WinAppMigrator/blob/main/docs/ASSURANCE.md) | Threat model, trust boundaries, secure design principles, and CWE mitigations |

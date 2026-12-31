@@ -14,6 +14,9 @@ Key facts:
 - What the installer does: checks every file's hash before and after it writes, lists everything it will change
   first, can preview without changing anything, and every install can be undone from Settings or by its own
   uninstaller.
-- Accessibility: usable with a keyboard alone, a screen reader, Windows' contrast themes and larger text; a
-  self-assessed WCAG 2.2 AA conformance report is at https://github.com/${repository}/blob/main/docs/ACCESSIBILITY.md
+- Privacy: the program sends its developer nothing, and has no account, telemetry, or update check. The policy, with how
+  long logs are kept and how to delete them, is at ${base_url}/Privacy-Policy
+- Accessibility: usable with a keyboard alone, a screen reader, Windows' contrast themes and larger text. What works
+  and what does not yet is at https://github.com/${repository}/blob/main/ACCESSIBILITY.md, with a self-assessed WCAG 2.2 AA
+  conformance report at https://github.com/${repository}/blob/main/docs/ACCESSIBILITY.md
 - Website: ${base_url}/ (this guide), with the landing page and key pages in 24 languages.
